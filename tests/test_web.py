@@ -134,3 +134,16 @@ def test_query_endpoint_accepts_a_json_body(tmp_path, monkeypatch):
 
     assert response.status_code == 200, response.text
     assert response.json()["rows"] == [{"one": 1}]
+
+
+def test_decode_joins_multiple_content_items():
+    """A tool returning several text items must not be truncated to the first."""
+    result = _Result(["line one", "line two"])
+
+    assert bridge._decode(result) == "line one\nline two"
+
+
+def test_decode_parses_json_split_across_items():
+    result = _Result(['{"a":', " 1}"])
+
+    assert bridge._decode(result) == {"a": 1}

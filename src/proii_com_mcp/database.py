@@ -301,6 +301,17 @@ def store_category(
         )
 
     with _database(path) as connection:
+        # Refuse to write into a run that has already finished: INSERT OR REPLACE
+        # would otherwise mix new rows into a completed run with no indication.
+        status_row = connection.execute(
+            "SELECT status FROM simulation_runs WHERE run_id = ?", (run_id,)
+        ).fetchone()
+        if status_row is None:
+            raise ValueError(f"Unknown run: {run_id}")
+        if status_row[0] != "running":
+            raise ValueError(
+                f"Run {run_id} is '{status_row[0]}'; data can only be stored while it is running."
+            )
         connection.executemany(
             """
             INSERT OR REPLACE INTO extracted_objects(run_id, category, object_name, payload_json)

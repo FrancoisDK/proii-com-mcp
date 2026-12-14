@@ -104,8 +104,29 @@ Example MCP client configuration for the HTTP endpoint:
 ## UI/UX design MCP (optional)
 
 A design-knowledge MCP server is installed at `C:\code\tools\ui-ux-design-mcp`
-for consulting WCAG rules and design tokens while working on the UI. It is not
-part of this server; it is a development aid.
+for consulting WCAG rules and design tokens while working on the UI.
+
+It is a Node stdio process, so it cannot be mounted into this server's HTTP
+transport. Instead it is **proxied**: two tools are registered here and forward
+to it.
+
+| Tool | Purpose |
+| --- | --- |
+| `design_availability` | Report whether Node and the design server were found, and why not if they were not. |
+| `design_assistant` | Call one design tool. Pass `tool` (one of the five names below) and `arguments` (that tool's own argument object). |
+
+```jsonc
+// design_assistant
+{ "tool": "get_accessibility_checklist", "arguments": { "component": "button" } }
+```
+
+Each call opens a short-lived stdio session. That costs a few hundred
+milliseconds but avoids holding an anyio task group open across FastMCP's
+request tasks. Failures come back as `{"error": ...}` data rather than raising,
+so a missing Node install never breaks the rest of the server.
+
+Override the locations with `PROII_DESIGN_MCP_NODE` and
+`PROII_DESIGN_MCP_SCRIPT`.
 
 Node.js is not on `PATH` system-wide, so the portable build is used:
 
@@ -131,9 +152,9 @@ To register it with an MCP client:
 }
 ```
 
-Known issue: `get_accessibility_checklist` with `component: "keyboard"` hangs.
-The other checklist values (`button`, `form`, `modal`, `navigation`, `images`,
-`color`, `general`) work.
+Valid `component` values for `get_accessibility_checklist` are `button`,
+`form`, `modal`, `navigation`, `images`, `color`, `keyboard`, and `general`.
+An earlier hang on `keyboard` no longer reproduces.
 
 ### Accessibility of this UI
 

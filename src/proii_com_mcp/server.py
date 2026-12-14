@@ -16,6 +16,7 @@ from .database import (
     schema_description,
     vacuum_database,
 )
+from .design import _flatten, call_design_tool, design_status
 from .files import inspect_simulation_files, probe_case_readable
 from .jobs import ensure_com_environment, job_manager
 from .manuals import list_manual_sections as get_manual_sections
@@ -144,6 +145,39 @@ def _register(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Search converted manuals and return concise matching section excerpts."""
         return search_manual_sections(query, manual, limit)
+
+    @mcp.tool()
+    async def design_assistant(
+        tool: str, arguments: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Call the external UI/UX design MCP server through this server.
+
+        ``tool`` is one of ``search_design_knowledge``, ``get_design_principles``,
+        ``get_design_patterns``, ``get_design_tokens`` or
+        ``get_accessibility_checklist``. ``arguments`` is that tool's own argument
+        object, passed through unchanged.
+
+        The design server is a Node stdio process, so it is proxied rather than
+        mounted. Use ``design_availability`` first if a call fails.
+        """
+        from .design import DESIGN_TOOLS
+
+        if tool not in DESIGN_TOOLS:
+            return {
+                "error": f"Unknown design tool '{tool}'.",
+                "available_tools": list(DESIGN_TOOLS),
+            }
+        try:
+            return {"tool": tool, "result": await call_design_tool(tool, arguments)}
+        except Exception as error:  # noqa: BLE001 - reported, never raised
+            # Any design-server failure (bad arguments, missing Node, timeout)
+            # must come back as data so the caller can see what went wrong.
+            return {"tool": tool, "error": _flatten(error), "status": design_status()}
+
+    @mcp.tool()
+    def design_availability() -> dict[str, Any]:
+        """Report whether the external UI/UX design MCP server can be reached."""
+        return design_status()
 
     @mcp.resource("proii://database/schema")
     def database_schema_resource() -> str:

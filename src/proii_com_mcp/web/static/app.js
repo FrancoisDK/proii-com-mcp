@@ -731,44 +731,55 @@ function wireTabs() {
 /* ---------------- manuals view ---------------- */
 
 function renderMarkdown(text) {
-  const escaped = escapeHtml(text);
-  const lines = escaped.split("\n");
+  // Escape exactly once, at the point each fragment is interpolated into HTML.
+  // Nothing from the source text is ever emitted raw.
+  const esc = escapeHtml;
+  const lines = String(text ?? "").split("\n");
   const out = [];
   let inTable = false;
   let inCode = false;
+  let headerDone = false;
 
   for (const line of lines) {
-    if (line.startsWith("```")) {
+    if (line.trimStart().startsWith("```")) {
       inCode = !inCode;
       out.push(inCode ? "<pre><code>" : "</code></pre>");
       continue;
     }
     if (inCode) {
-      out.push(line);
+      out.push(esc(line));
       continue;
     }
     const isTableRow = line.trim().startsWith("|");
     if (isTableRow && !inTable) {
       inTable = true;
+      headerDone = false;
       out.push("<table>");
     } else if (!isTableRow && inTable) {
       inTable = false;
       out.push("</table>");
     }
     if (isTableRow) {
-      if (/^\|[\s:|-]+\|$/.test(line.trim())) continue;
+      // A separator row is dashes/colons only; a data row always has content.
+      if (/^\|?[\s:|-]+\|?$/.test(line.trim()) && line.includes("-")) continue;
       const cells = line.trim().replace(/^\||\|$/g, "").split("|");
-      out.push(`<tr>${cells.map((c) => `<td>${c.trim()}</td>`).join("")}</tr>`);
+      if (!headerDone) {
+        headerDone = true;
+        const head = cells.map((c) => `<th scope="col">${esc(c.trim())}</th>`).join("");
+        out.push(`<thead><tr>${head}</tr></thead><tbody>`);
+      } else {
+        out.push(`<tr>${cells.map((c) => `<td>${esc(c.trim())}</td>`).join("")}</tr>`);
+      }
       continue;
     }
-    if (/^###\s/.test(line)) out.push(`<h3>${line.replace(/^###\s/, "")}</h3>`);
-    else if (/^##\s/.test(line)) out.push(`<h2>${line.replace(/^##\s/, "")}</h2>`);
-    else if (/^#\s/.test(line)) out.push(`<h1>${line.replace(/^#\s/, "")}</h1>`);
-    else if (/^&gt;\s?/.test(line)) out.push(`<blockquote>${line.replace(/^&gt;\s?/, "")}</blockquote>`);
+    if (/^###\s/.test(line)) out.push(`<h3>${esc(line.replace(/^###\s/, ""))}</h3>`);
+    else if (/^##\s/.test(line)) out.push(`<h2>${esc(line.replace(/^##\s/, ""))}</h2>`);
+    else if (/^#\s/.test(line)) out.push(`<h1>${esc(line.replace(/^#\s/, ""))}</h1>`);
+    else if (/^>\s?/.test(line)) out.push(`<blockquote>${esc(line.replace(/^>\s?/, ""))}</blockquote>`);
     else if (line.trim() === "") out.push("");
-    else out.push(`<p>${line}</p>`);
+    else out.push(`<p>${esc(line)}</p>`);
   }
-  if (inTable) out.push("</table>");
+  if (inTable) out.push(headerDone ? "</tbody></table>" : "</table>");
   if (inCode) out.push("</code></pre>");
   return out.join("\n").replace(/`([^`]+)`/g, "<code>$1</code>");
 }
@@ -785,7 +796,7 @@ async function searchManuals() {
       return;
     }
     host.innerHTML = result.results.map((hit) => `
-      <div class="search-hit" data-manual="${escapeHtml(hit.manual)}" data-section="${escapeHtml(hit.section)}">
+      <div class="search-hit" data-manual="${escapeHtml(hit.manual)}" data-section="${escapeHtml(hit.section)}" data-title="${escapeHtml(hit.title)}">
         <div class="search-hit-title">${escapeHtml(hit.title)}</div>
         <div class="search-hit-meta">${escapeHtml(hit.manual)} · pages ${hit.pages[0]}–${hit.pages[1]} · score ${hit.score}</div>
         <div class="search-hit-excerpt">${escapeHtml(hit.excerpt)}</div>
@@ -793,7 +804,7 @@ async function searchManuals() {
 
     host.querySelectorAll(".search-hit").forEach((element) => {
       element.addEventListener("click", () => {
-        openManualSection(element.dataset.manual, element.dataset.section);
+        openManualSection(element.dataset.manual, element.dataset.section, element.dataset.title);
       });
     });
   } catch (error) {
@@ -801,10 +812,10 @@ async function searchManuals() {
   }
 }
 
-async function openManualSection(manual, section) {
+async function openManualSection(manual, section, title) {
   const card = $("manual-viewer-card");
   card.style.display = "block";
-  $("manual-viewer-title").textContent = section;
+  $("manual-viewer-title").textContent = title || section;
   $("manual-viewer").innerHTML = '<div class="empty">Loading…</div>';
   try {
     const result = await api(`/api/manuals/${encodeURIComponent(manual)}/${encodeURIComponent(section)}`);

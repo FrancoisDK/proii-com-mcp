@@ -13,12 +13,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from httpx import ASGITransport
 from pydantic import BaseModel, Field
 
 from ..database import default_database_path, query_database
+from ..design import design_status
 from ..jobs import ensure_com_environment
 from ..query_builder import QuerySpecError, catalog, compile_query
 from ..server import build_server
@@ -85,7 +88,8 @@ def create_app() -> FastAPI:
     # clients both work without disabling the check entirely.
     from mcp.server.transport_security import TransportSecuritySettings
 
-    allowed_hosts = ["127.0.0.1", "localhost", "::1", "testserver"]
+    # "in-process" is the placeholder host the bridge uses with ASGITransport.
+    allowed_hosts = ["127.0.0.1", "localhost", "::1", "testserver", "in-process"]
     bind_host = os.environ.get("PROII_WEB_HOST", "127.0.0.1")
     if bind_host and bind_host not in {"0.0.0.0", "::"}:
         allowed_hosts.append(bind_host)
@@ -99,13 +103,34 @@ def create_app() -> FastAPI:
     )
     mcp_app = mcp.streamable_http_app()
 
+    # The bridge reaches the mounted MCP app through an ASGI transport rather
+    # than a TCP socket. That keeps the UI working when the server is bound to a
+    # port the process cannot dial (0.0.0.0, a container, or a test client) and
+    # removes any dependency on the server having finished binding.
+    # httpx still parses the URL even when the transport is in-process, so the
+    # host is a placeholder; ASGITransport routes by path only.
+    # The transport is given ``mcp_app`` directly, so the request path is the
+    # sub-app's own root ("/"), not the "/mcp" mount point.
+    bridge_client = bridge.McpBridge(
+        "http://in-process/",
+        http_client=httpx.AsyncClient(transport=ASGITransport(app=mcp_app)),
+    )
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         # The streamable-HTTP session manager starts its task group in its own
         # lifespan. Mounting the app alone leaves it uninitialised, so every
         # request fails with "Task group is not initialized".
         async with mcp.session_manager.run():
-            yield
+            # Open and close in this task. anyio task groups must be exited by
+            # the task that entered them, so a session opened lazily inside a
+            # request handler could not be closed here. The in-process transport
+            # makes an eager open safe: nothing waits on a bound TCP port.
+            await bridge_client.open()
+            try:
+                yield
+            finally:
+                await bridge_client.close()
 
     app = FastAPI(
         title="PRO/II COM MCP",
@@ -131,15 +156,19 @@ def create_app() -> FastAPI:
     @app.get("/api/tools")
     async def tools() -> dict[str, Any]:
         try:
-            listed = await bridge.list_tools(_mcp_url())
+            listed = await bridge_client.list_tools()
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
-        return {"tools": listed, "tool_count": len(listed)}
+        return {
+            "tools": listed,
+            "tool_count": len(listed),
+            "design": design_status(),
+        }
 
     @app.get("/api/resources")
     async def resources() -> dict[str, Any]:
         try:
-            listed = await bridge.list_resources(_mcp_url())
+            listed = await bridge_client.list_resources()
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
         return {"resources": listed, "resource_count": len(listed)}
@@ -147,22 +176,21 @@ def create_app() -> FastAPI:
     @app.get("/api/resource")
     async def resource(uri: str) -> dict[str, Any]:
         try:
-            return {"uri": uri, "content": await bridge.read_resource(_mcp_url(), uri)}
+            return {"uri": uri, "content": await bridge_client.read_resource(uri)}
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.get("/api/runs")
     async def runs(limit: int = 50) -> dict[str, Any]:
         try:
-            return await bridge.call_tool(_mcp_url(), "list_simulation_runs", {"limit": limit})
+            return await bridge_client.call_tool("list_simulation_runs", {"limit": limit})
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.post("/api/inspect")
     async def inspect(request: InspectRequest) -> dict[str, Any]:
         try:
-            return await bridge.call_tool(
-                _mcp_url(),
+            return await bridge_client.call_tool(
                 "inspect_simulation",
                 {"pr1_path": request.pr1_path, "probe_com": request.probe_com},
             )
@@ -178,15 +206,15 @@ def create_app() -> FastAPI:
         if request.categories:
             arguments["categories"] = request.categories
         try:
-            return await bridge.call_tool(_mcp_url(), "start_extraction", arguments)
+            return await bridge_client.call_tool("start_extraction", arguments)
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.get("/api/status/{run_id}")
     async def status(run_id: str) -> dict[str, Any]:
         try:
-            return await bridge.call_tool(
-                _mcp_url(), "get_extraction_status", {"run_id": run_id}
+            return await bridge_client.call_tool(
+                "get_extraction_status", {"run_id": run_id}
             )
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
@@ -194,15 +222,14 @@ def create_app() -> FastAPI:
     @app.post("/api/cancel/{run_id}")
     async def cancel(run_id: str) -> dict[str, Any]:
         try:
-            return await bridge.call_tool(_mcp_url(), "cancel_extraction", {"run_id": run_id})
+            return await bridge_client.call_tool("cancel_extraction", {"run_id": run_id})
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.post("/api/query")
     async def query(request: QueryRequest) -> dict[str, Any]:
         try:
-            return await bridge.call_tool(
-                _mcp_url(),
+            return await bridge_client.call_tool(
                 "query_simulation_db",
                 {"sql": request.sql, "limit": request.limit},
             )
@@ -251,8 +278,8 @@ def create_app() -> FastAPI:
     @app.delete("/api/runs/{run_id}")
     async def delete_run(run_id: str) -> dict[str, Any]:
         try:
-            return await bridge.call_tool(
-                _mcp_url(), "delete_simulation_run", {"run_id": run_id}
+            return await bridge_client.call_tool(
+                "delete_simulation_run", {"run_id": run_id}
             )
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
@@ -260,8 +287,8 @@ def create_app() -> FastAPI:
     @app.post("/api/prune")
     async def prune(keep_failed: bool = False) -> dict[str, Any]:
         try:
-            return await bridge.call_tool(
-                _mcp_url(), "prune_simulation_runs", {"keep_failed": keep_failed}
+            return await bridge_client.call_tool(
+                "prune_simulation_runs", {"keep_failed": keep_failed}
             )
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
@@ -270,7 +297,7 @@ def create_app() -> FastAPI:
     async def manuals(manual: str | None = None) -> dict[str, Any]:
         arguments = {"manual": manual} if manual else {}
         try:
-            return await bridge.call_tool(_mcp_url(), "list_manual_sections", arguments)
+            return await bridge_client.call_tool("list_manual_sections", arguments)
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
@@ -280,15 +307,15 @@ def create_app() -> FastAPI:
         if manual:
             arguments["manual"] = manual
         try:
-            return await bridge.call_tool(_mcp_url(), "search_manual", arguments)
+            return await bridge_client.call_tool("search_manual", arguments)
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.get("/api/manuals/{manual}/{section}")
     async def manual_section(manual: str, section: str) -> JSONResponse:
         try:
-            content = await bridge.call_tool(
-                _mcp_url(), "get_manual_section", {"manual": manual, "section": section}
+            content = await bridge_client.call_tool(
+                "get_manual_section", {"manual": manual, "section": section}
             )
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error

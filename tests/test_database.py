@@ -363,3 +363,28 @@ def test_initialize_rejects_a_newer_schema_version(tmp_path):
 
     with pytest.raises(RuntimeError, match="newer than this build"):
         initialize_database(database)
+
+
+def test_store_category_refuses_a_finished_run(tmp_path):
+    database = tmp_path / "runs.sqlite3"
+    initialize_database(database)
+    create_run(database, _run())
+    store_category(database, "run-1", "streams", [("S1", {"v": 1})])
+    finish_run(database, "run-1", "completed")
+
+    with pytest.raises(ValueError, match="can only be stored while it is running"):
+        store_category(database, "run-1", "streams", [("S1", {"v": 2})])
+
+    # The original row must be untouched.
+    rows = query_database(
+        database, "SELECT payload_json FROM extracted_objects WHERE object_name = 'S1'"
+    )["rows"]
+    assert json.loads(rows[0]["payload_json"]) == {"v": 1}
+
+
+def test_store_category_rejects_unknown_run(tmp_path):
+    database = tmp_path / "runs.sqlite3"
+    initialize_database(database)
+
+    with pytest.raises(ValueError, match="Unknown run"):
+        store_category(database, "nope", "streams", [("S1", {"v": 1})])
