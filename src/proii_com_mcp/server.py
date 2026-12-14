@@ -20,6 +20,7 @@ from .database import (
 from .design import _flatten, call_design_tool, design_status
 from .files import inspect_simulation_files, probe_case_readable
 from .jobs import ensure_com_environment, job_manager
+from .logging_setup import configure_logging
 from .manuals import list_manual_sections as get_manual_sections
 from .manuals import (
     read_manual_section,
@@ -221,6 +222,7 @@ def _register(mcp: FastMCP) -> None:
 
 def main() -> None:
     ensure_com_environment()
+    configure_logging()
     build_server().run(transport="stdio")
 
 

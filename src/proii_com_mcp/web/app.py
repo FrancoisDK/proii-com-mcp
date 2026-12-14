@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from ..database import default_database_path, query_database
 from ..design import design_status
 from ..jobs import ensure_com_environment
+from ..logging_setup import configure_logging
 from ..query_builder import QuerySpecError, catalog, compile_query
 from ..server import build_server
 from . import bridge
@@ -353,6 +354,7 @@ app = create_app()
 def main() -> None:
     import uvicorn
 
+    configure_logging()
     host = os.environ.get("PROII_WEB_HOST", "127.0.0.1")
     port = int(os.environ.get("PROII_WEB_PORT", "8765"))
     uvicorn.run(app, host=host, port=port, log_level="info")
