@@ -35,6 +35,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
         <span>Runs</span>
       </button>
+      <button class="nav-item" data-view="compare">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 00-2 2v14a2 2 0 002 2h3M16 3h3a2 2 0 012 2v14a2 2 0 01-2 2h-3M12 7v10"/></svg>
+        <span>Compare</span>
+      </button>
       <button class="nav-item" data-view="query">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg>
         <span>SQL Query</span>
@@ -116,6 +120,55 @@
             </div>
           </div>
           <div id="runs-table"><div class="empty">Loading…</div></div>
+        </div>
+      </section>
+
+      <!-- ============ COMPARE ============ -->
+      <section class="view" id="view-compare">
+        <div class="page-head">
+          <h1 class="page-title">Compare runs</h1>
+          <p class="page-desc">Diff two extractions of the same case to see what an input change moved.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Pick two runs</h2>
+            <div class="btn-row">
+              <button class="btn btn-sm" id="btn-compare-refresh">Refresh</button>
+              <button class="btn btn-sm btn-primary" id="btn-compare-run" disabled>Compare</button>
+            </div>
+          </div>
+          <div class="compare-pickers">
+            <label class="field">
+              <span>Case</span>
+              <select class="select" id="compare-case"></select>
+            </label>
+            <label class="field">
+              <span>Baseline (before)</span>
+              <select class="select" id="compare-baseline"></select>
+            </label>
+            <label class="field">
+              <span>Candidate (after)</span>
+              <select class="select" id="compare-candidate"></select>
+            </label>
+            <label class="field">
+              <span>Category</span>
+              <select class="select" id="compare-category"></select>
+            </label>
+          </div>
+          <p class="hint" id="compare-hint">Choose a case, then a baseline and a candidate run.</p>
+        </div>
+        <div class="card" id="compare-summary-card" hidden>
+          <div class="card-head">
+            <h2 class="card-title">Summary</h2>
+          </div>
+          <div id="compare-summary"></div>
+        </div>
+        <div class="card" id="compare-deltas-card" hidden>
+          <div class="card-head">
+            <h2 class="card-title">Changes</h2>
+            <span class="hint" id="compare-truncated"></span>
+          </div>
+          <div id="compare-deltas"></div>
         </div>
       </section>
 

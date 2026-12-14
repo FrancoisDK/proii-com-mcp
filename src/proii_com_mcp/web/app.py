@@ -51,6 +51,13 @@ class QueryRequest(BaseModel):
     limit: int = Field(default=200, ge=1, le=1000)
 
 
+class CompareRequest(BaseModel):
+    baseline_run_id: str
+    candidate_run_id: str
+    category: str | None = None
+    limit: int = Field(default=500, ge=1, le=5000)
+
+
 class BuildQueryRequest(BaseModel):
     table: str
     fields: list[str] = Field(default_factory=list)
@@ -283,6 +290,22 @@ def create_app() -> FastAPI:
             )
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @app.post("/api/compare")
+    async def compare(payload: CompareRequest) -> JSONResponse:
+        try:
+            result = await bridge_client.call_tool(
+                "compare_simulation_runs",
+                {
+                    "baseline_run_id": payload.baseline_run_id,
+                    "candidate_run_id": payload.candidate_run_id,
+                    "category": payload.category,
+                    "limit": payload.limit,
+                },
+            )
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return JSONResponse(result)
 
     @app.post("/api/prune")
     async def prune(keep_failed: bool = False) -> dict[str, Any]:

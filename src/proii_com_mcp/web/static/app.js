@@ -92,6 +92,7 @@ document.querySelectorAll(".nav-item").forEach((button) => {
     button.classList.add("active");
     $(`view-${button.dataset.view}`).classList.add("active");
     if (button.dataset.view === "runs") loadRuns();
+    if (button.dataset.view === "compare") loadCompare();
     if (button.dataset.view === "tools") loadTools();
   });
 });
@@ -470,6 +471,218 @@ async function runQuery() {
   }
 }
 
+
+/* ---------------- compare view ---------------- */
+
+const compareState = { runs: [], caseSha: null };
+
+function compareOption(value, label, disabled = false) {
+  return `<option value="${escapeHtml(value)}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</option>`;
+}
+
+function compareRunLabel(run) {
+  return `${formatTime(run.started_at)} \u00b7 ${run.run_id.slice(0, 8)} \u00b7 ${run.object_count} objects`;
+}
+
+async function loadCompare() {
+  try {
+    const data = await api("/api/runs");
+    compareState.runs = (data.runs || []).filter((run) => run.status === "completed");
+  } catch (error) {
+    $("compare-hint").textContent = error.message;
+    return;
+  }
+  renderComparePickers();
+}
+
+function renderComparePickers() {
+  const byCase = new Map();
+  for (const run of compareState.runs) {
+    if (!byCase.has(run.source_sha256)) byCase.set(run.source_sha256, []);
+    byCase.get(run.source_sha256).push(run);
+  }
+  // Only cases with at least two runs can be compared.
+  const comparable = [...byCase.entries()].filter(([, runs]) => runs.length >= 2);
+
+  const caseSelect = $("compare-case");
+  if (!comparable.length) {
+    caseSelect.innerHTML = compareOption("", "No case has two completed runs yet");
+    $("btn-compare-run").disabled = true;
+    $("compare-hint").textContent =
+      "Extract the same case twice (for example before and after an input change) to compare them.";
+    return;
+  }
+
+  caseSelect.innerHTML = comparable
+    .map(([sha, runs]) => compareOption(sha, `${runs[0].source_stem} (${runs.length} runs)`))
+    .join("");
+  compareState.caseSha = comparable[0][0];
+  caseSelect.value = compareState.caseSha;
+  renderCompareRuns();
+}
+
+function renderCompareRuns() {
+  const runs = compareState.runs.filter((run) => run.source_sha256 === compareState.caseSha);
+  const baseline = $("compare-baseline");
+  const candidate = $("compare-candidate");
+
+  // Oldest first, so the natural reading is "baseline is earlier than candidate".
+  const ordered = [...runs].sort((a, b) => new Date(a.started_at) - new Date(b.started_at));
+  baseline.innerHTML = ordered.map((run) => compareOption(run.run_id, compareRunLabel(run))).join("");
+  candidate.innerHTML = ordered.map((run) => compareOption(run.run_id, compareRunLabel(run))).join("");
+
+  baseline.value = ordered[0].run_id;
+  candidate.value = ordered[ordered.length - 1].run_id;
+  updateCompareButton();
+}
+
+function updateCompareButton() {
+  const baseline = $("compare-baseline").value;
+  const candidate = $("compare-candidate").value;
+  $("btn-compare-run").disabled = !baseline || !candidate || baseline === candidate;
+  $("compare-hint").textContent =
+    baseline && candidate && baseline === candidate
+      ? "Pick two different runs."
+      : "Choose a case, then a baseline and a candidate run.";
+}
+
+function formatDeltaValue(value) {
+  if (typeof value === "number") {
+    if (Number.isInteger(value)) return String(value);
+    return value.toPrecision(6);
+  }
+  if (value === null) return "null";
+  if (value === undefined) return "";
+  return String(value);
+}
+
+function formatAttributePath(attribute) {
+  // Highlight the separators so a long path still reads as a path.
+  return escapeHtml(attribute).replace(/\//g, '<span class="sep">/</span>');
+}
+
+function formatPercent(percent) {
+  if (percent === undefined || percent === null) return "";
+  const magnitude = Math.abs(percent);
+  const digits = magnitude >= 100 ? 0 : magnitude >= 1 ? 1 : 3;
+  return `${percent >= 0 ? "+" : ""}${percent.toFixed(digits)}%`;
+}
+
+function statCard(label, value, tone = "") {
+  return `<div class="stat"><div class="stat-label">${escapeHtml(label)}</div><div class="stat-value ${tone}">${escapeHtml(String(value))}</div></div>`;
+}
+
+function renderCompareSummary(summary) {
+  const tone = (count, good) => (count === 0 ? "ok" : good ? "warn" : "bad");
+  $("compare-summary").innerHTML = `
+    <div class="compare-stats">
+      ${statCard("Objects changed", summary.changed_attributes, tone(summary.changed_attributes, true))}
+      ${statCard("Attributes added", summary.added_attributes, tone(summary.added_attributes, true))}
+      ${statCard("Attributes removed", summary.removed_attributes, tone(summary.removed_attributes, true))}
+      ${statCard("Objects added", summary.added_objects, tone(summary.added_objects, true))}
+      ${statCard("Objects removed", summary.removed_objects, tone(summary.removed_objects, true))}
+      ${statCard("Unchanged", summary.unchanged_attributes, "ok")}
+    </div>`;
+}
+
+function renderObjectChips(label, objects, kind) {
+  if (!objects.length) return "";
+  return `<div class="object-list"><span class="hint">${escapeHtml(label)}</span>${objects
+    .map((o) => `<span class="object-chip ${kind}">${escapeHtml(o.category)} / ${escapeHtml(o.object)}</span>`)
+    .join("")}</div>`;
+}
+
+function renderCompareDeltas(result) {
+  const host = $("compare-deltas");
+  const deltas = result.deltas || [];
+  const chips =
+    renderObjectChips("Added objects", result.added_objects || [], "added") +
+    renderObjectChips("Removed objects", result.removed_objects || [], "removed");
+
+  if (!deltas.length && !chips) {
+    host.innerHTML = '<div class="empty">No differences. The two runs are identical.</div>';
+    return;
+  }
+
+  const rows = deltas.map((delta) => {
+    const pct = formatPercent(delta.percent);
+    const direction = delta.percent > 0 ? "up" : delta.percent < 0 ? "down" : "";
+    return `<tr>
+      <td><span class="badge ${delta.kind}">${delta.kind}</span></td>
+      <td class="mono">${escapeHtml(delta.object)}<span class="delta-cat">${escapeHtml(delta.category)}</span></td>
+      <td class="delta-attr">${formatAttributePath(delta.attribute)}</td>
+      <td class="delta-pct ${direction}">${escapeHtml(pct)}</td>
+      <td class="delta-val before">${escapeHtml(formatDeltaValue(delta.before))}</td>
+      <td class="delta-val after">${escapeHtml(formatDeltaValue(delta.after))}</td>
+    </tr>`;
+  }).join("");
+
+  host.innerHTML = `
+    ${chips}
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th scope="col">Kind</th><th scope="col">Object</th>
+          <th scope="col">Attribute</th><th scope="col">Change</th>
+          <th scope="col">Baseline</th><th scope="col">Candidate</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+
+  const note = $("compare-truncated");
+  if (result.summary.truncated) {
+    note.textContent = `Showing the ${deltas.length} largest of ${result.summary.delta_count} changes.`;
+  } else {
+    note.textContent = `${result.summary.delta_count} changes, largest first.`;
+  }
+}
+
+async function runCompare() {
+  const baseline = $("compare-baseline").value;
+  const candidate = $("compare-candidate").value;
+  const category = $("compare-category").value || null;
+  $("btn-compare-run").disabled = true;
+  $("btn-compare-run").textContent = "Comparing?";
+  try {
+    const result = await api("/api/compare", {
+      method: "POST",
+      body: JSON.stringify({ baseline_run_id: baseline, candidate_run_id: candidate, category }),
+    });
+    $("compare-summary-card").hidden = false;
+    $("compare-deltas-card").hidden = false;
+    renderCompareSummary(result.summary);
+    renderCompareDeltas(result);
+  } catch (error) {
+    toast(error.message, "err");
+  } finally {
+    $("btn-compare-run").textContent = "Compare";
+    updateCompareButton();
+  }
+}
+
+function wireCompare() {
+  $("btn-compare-refresh").addEventListener("click", loadCompare);
+  $("btn-compare-run").addEventListener("click", runCompare);
+  $("compare-case").addEventListener("change", (event) => {
+    compareState.caseSha = event.target.value;
+    renderCompareRuns();
+  });
+  $("compare-baseline").addEventListener("change", updateCompareButton);
+  $("compare-candidate").addEventListener("change", updateCompareButton);
+  $("compare-category").innerHTML =
+    compareOption("", "All categories") +
+    compareOption("streams", "streams") +
+    compareOption("columns", "columns") +
+    compareOption("flash_units", "flash units") +
+    compareOption("heat_exchangers", "heat exchangers") +
+    compareOption("compressors", "compressors") +
+    compareOption("pumps", "pumps") +
+    compareOption("calculators", "calculators") +
+    compareOption("components", "components") +
+    compareOption("thermo", "thermo") +
+    compareOption("sequence", "sequence");
+}
 
 /* ---------------- query builder ---------------- */
 
@@ -880,6 +1093,7 @@ async function boot() {
   $("btn-cancel").addEventListener("click", cancelExtraction);
   $("btn-refresh-runs").addEventListener("click", loadRuns);
   $("btn-prune").addEventListener("click", pruneRuns);
+  wireCompare();
   $("btn-run-query").addEventListener("click", runQuery);
   wireTabs();
   wireDropzones();

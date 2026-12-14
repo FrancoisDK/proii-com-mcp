@@ -601,3 +601,128 @@ td.mono { font-family: var(--mono); font-size: 12px; }
     transition-duration: .01ms !important;
   }
 }
+
+/* ---------------- compare view ---------------- */
+
+.hint {
+  color: var(--text-dim);
+  font-size: 12px;
+  margin: 0;
+}
+
+.compare-pickers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+/* A grid child cannot shrink below its content, so a long option text would
+   otherwise push the card wider than the viewport. */
+.compare-pickers .field {
+  min-width: 0;
+}
+
+.compare-pickers .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 0;
+}
+
+.compare-pickers .field > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.compare-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.stat {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+
+.stat-label {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+}
+
+.stat-value {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
+}
+
+.stat-value.ok { color: #6fdc7f; }
+.stat-value.warn { color: #e3b341; }
+.stat-value.bad { color: #ff7b72; }
+
+/* The attribute is a slash-separated path. Breaking only at "/" keeps each
+   segment whole instead of shattering words mid-letter. */
+.delta-attr {
+  font-family: var(--mono);
+  font-size: 12px;
+  min-width: 200px;
+  max-width: 320px;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.delta-attr .sep {
+  color: var(--text-dim);
+}
+
+/* The category is secondary to the object name, so it sits underneath it. */
+.delta-cat {
+  display: block;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.delta-val {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.delta-val.before { color: var(--text-dim); }
+.delta-val.after { color: var(--text); }
+.delta-pct {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.delta-pct.up { color: #6fdc7f; }
+.delta-pct.down { color: #ff7b72; }
+
+.object-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.object-chip {
+  font-family: var(--mono);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.object-chip.added { border-color: rgba(63,185,80,.4); color: #6fdc7f; }
+.object-chip.removed { border-color: rgba(248,81,73,.4); color: #ff7b72; }

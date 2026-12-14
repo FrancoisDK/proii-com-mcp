@@ -53,15 +53,37 @@ change the bind address.
 
 The FastAPI app serves two things:
 
-- `/mcp` ? the MCP streamable-HTTP endpoint, for external MCP clients.
-- `/api/*` ? REST endpoints used by the browser. Each one opens a real MCP
+- `/mcp` — the MCP streamable-HTTP endpoint, for external MCP clients.
+- `/api/*` — REST endpoints used by the browser. Each one opens a real MCP
   session and calls the corresponding tool, so the UI exercises the same tool
   surface rather than a parallel implementation.
 
 Views: **Extract** (inspect a triplet, choose categories, watch progress),
-**Runs** (list, delete, prune), **Query** (drag-and-drop builder plus raw SQL),
-**Manuals** (search and read converted documentation), and **Tools** (the live
-MCP tool and resource inventory).
+**Runs** (list, delete, prune), **Compare** (diff two runs of one case),
+**Query** (drag-and-drop builder plus raw SQL), **Manuals** (search and read
+converted documentation), and **Tools** (the live MCP tool and resource
+inventory).
+
+### Comparing runs
+
+The **Compare** view answers "what did my input change move?". Pick a case, a
+baseline run, and a candidate run; the view lists every object that appeared or
+disappeared and every attribute that changed, sorted largest-first by relative
+change.
+
+```text
+Kind      Object   Attribute                                  Change
+changed   HX1      DutyCalc                                   -28.0%
+changed   PROD     stream/Total Stream Properties/Temperature  +12.2%
+```
+
+Only runs of the **same case** can be compared. The case picker lists a case
+only when it has at least two completed runs, so extract the same `.pr1` again
+after editing it. Turn off **Reuse identical run** on the Extract view if the
+file itself did not change.
+
+Numbers are compared with a relative tolerance of 1e-9, so last-bit float
+noise between two runs of an unchanged case is not reported as a change.
 
 ### Query builder
 
@@ -178,6 +200,9 @@ The interface was audited against the WCAG AA rules from that server:
   `{"runs": [...], "run_count": n}`.
 - `query_simulation_db`: run a bounded, read-only SQLite `SELECT` or `WITH`.
 - `delete_simulation_run` / `prune_simulation_runs`: remove runs and reclaim space.
+- `compare_simulation_runs`: diff two runs of the same case. Returns added and
+  removed objects plus attribute deltas sorted by relative change. Pass
+  `category` to restrict the comparison, and `limit` to bound the result.
 - `list_manual_sections` / `get_manual_section`: discover and read converted
   manual sections.
 - `search_manual`: retrieve a few ranked, concise manual excerpts before loading
@@ -254,7 +279,7 @@ is the **Verify with PRO/II** button.
   number) stored once per run.
 - `stream_compositions`: stream composition percentages keyed by run, stream,
   phase (`Total`/`Vapor`/`Liquid`), basis (`mol%`/`wt%`/`LV%`), and component.
-  Zero percentages are not stored ? a missing row means the component is absent
+  Zero percentages are not stored — a missing row means the component is absent
   from that phase and basis.
 - `extraction_warnings`: category-specific errors that did not prevent other
   extractors from running.

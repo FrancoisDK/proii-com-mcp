@@ -147,3 +147,80 @@ def test_decode_parses_json_split_across_items():
     result = _Result(['{"a":', " 1}"])
 
     assert bridge._decode(result) == {"a": 1}
+
+
+def test_compare_endpoint_returns_deltas(tmp_path, monkeypatch):
+    """The compare route must reach the tool through the bridge and return data."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from proii_com_mcp.database import (
+        create_run,
+        finish_run,
+        initialize_database,
+        store_category,
+    )
+    from proii_com_mcp.web.app import create_app
+
+    database = tmp_path / "runs.sqlite3"
+    initialize_database(database)
+    for run_id, temperature in (("base", 313.15), ("hot", 350.0)):
+        create_run(
+            database,
+            {
+                "run_id": run_id,
+                "stem": "case",
+                "fingerprint_sha256": "abc123",
+                "files": {k: {"path": f"C:/runs/case.{k}"} for k in ("pr1", "pr2", "pr3")},
+            },
+        )
+        store_category(
+            database, run_id, "streams", [("FEED", {"stream": {"Temperature": temperature}})]
+        )
+        finish_run(database, run_id, "completed")
+    monkeypatch.setenv("PROII_COM_DB_PATH", str(database))
+    app = create_app()
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/compare",
+            json={"baseline_run_id": "base", "candidate_run_id": "hot"},
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["summary"]["changed_attributes"] == 1
+    assert body["deltas"][0]["after"] == 350.0
+
+
+def test_compare_endpoint_rejects_mismatched_sources(tmp_path, monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from proii_com_mcp.database import create_run, finish_run, initialize_database
+    from proii_com_mcp.web.app import create_app
+
+    database = tmp_path / "runs.sqlite3"
+    initialize_database(database)
+    for run_id, sha in (("base", "aaa"), ("other", "bbb")):
+        create_run(
+            database,
+            {
+                "run_id": run_id,
+                "stem": "case",
+                "fingerprint_sha256": sha,
+                "files": {k: {"path": f"C:/runs/case.{k}"} for k in ("pr1", "pr2", "pr3")},
+            },
+        )
+        finish_run(database, run_id, "completed")
+    monkeypatch.setenv("PROII_COM_DB_PATH", str(database))
+    app = create_app()
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/compare",
+            json={"baseline_run_id": "base", "candidate_run_id": "other"},
+        )
+
+    assert response.status_code == 400
+    assert "different simulations" in response.json()["detail"]

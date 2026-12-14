@@ -7,6 +7,7 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from .compare import compare_runs
 from .database import (
     default_database_path,
     delete_run,
@@ -118,6 +119,29 @@ def _register(mcp: FastMCP) -> None:
         """Delete one extraction run and all of its objects, warnings, and compositions."""
         db_path = database_path or str(default_database_path())
         return {"run_id": run_id, "deleted": delete_run(db_path, run_id)}
+
+    @mcp.tool()
+    def compare_simulation_runs(
+        baseline_run_id: str,
+        candidate_run_id: str,
+        category: str | None = None,
+        limit: int = 500,
+        database_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Compare two extraction runs of the same simulation, leaf by leaf.
+
+        Both runs must share a ``source_sha256``; comparing two different
+        flowsheets is rejected. Returns added/removed objects and the attribute
+        deltas sorted by largest relative change, so the first entries are the
+        ones that moved most. Use ``category`` to restrict to one category.
+        """
+        return compare_runs(
+            database_path or default_database_path(),
+            baseline_run_id,
+            candidate_run_id,
+            limit=limit,
+            category=category,
+        )
 
     @mcp.tool()
     def prune_simulation_runs(
