@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "proii-com-mcp"
+version = "0.1.0"
+description = "MCP server for extracting PRO/II COM simulation data into SQLite"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.2,<2",
+    "numpy>=1.26",
+    "openpyxl>=3.1",
+    "pandas>=2.1",
+    "pywin32>=306; sys_platform == 'win32'",
+    "prettytable>=3.10",
+]
+
+[project.optional-dependencies]
+docs = [
+    "docling>=2,<3",
+    "PyMuPDF>=1.24",
+]
+web = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+proii-com-mcp = "proii_com_mcp.server:main"
+proii-com-convert-manuals = "proii_com_mcp.manual_converter:main"
+proii-com-web = "proii_com_mcp.web.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"proii_com_mcp.web" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

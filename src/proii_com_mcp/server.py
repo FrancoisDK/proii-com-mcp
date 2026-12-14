@@ -1,0 +1,170 @@
+"""stdio MCP server exposing PRO/II extraction and SQLite tools."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+from .database import (
+    default_database_path,
+    delete_run,
+    list_runs,
+    prune_runs,
+    query_database,
+    schema_description,
+    vacuum_database,
+)
+from .files import inspect_simulation_files, probe_case_readable
+from .jobs import ensure_com_environment, job_manager
+from .manuals import list_manual_sections as get_manual_sections
+from .manuals import (
+    read_manual_section,
+    search_manual_sections,
+)
+
+
+def build_server() -> FastMCP:
+    """Create a FastMCP instance with every tool and resource registered.
+
+    A fresh instance is needed per application: the streamable-HTTP session
+    manager can only be started once per instance, so the web app cannot reuse
+    the module-level server that stdio mode runs.
+    """
+    mcp = FastMCP("proii-com-mcp")
+    _register(mcp)
+    return mcp
+
+
+def _register(mcp: FastMCP) -> None:
+    @mcp.tool()
+    def inspect_simulation(pr1_path: str, probe_com: bool = False) -> dict[str, Any]:
+        """Check that a .pr1 file has same-folder, same-stem .pr2 and .pr3 companions.
+
+        Set ``probe_com`` to also ask PRO/II whether it can actually open the case.
+        File checks alone cannot detect a stale or mismatched triplet: a case whose
+        ``.pr1`` and ``.pr2`` come from different saves has a complete, correctly
+        sized file set yet still fails to open. The probe takes about a second and
+        opens a throwaway copy, so the source files are never touched.
+        """
+        result = inspect_simulation_files(pr1_path)
+        if probe_com and result["complete_triplet"]:
+            probe = probe_case_readable(pr1_path)
+            result["com_probe"] = probe
+            # ``complete_triplet`` stays about the files: the triplet is copyable
+            # even when PRO/II rejects the case. Readability is reported
+            # separately so the two conditions stay independently testable.
+            result["case_readable"] = probe["readable"]
+            if probe["readable"] is False:
+                result["errors"].append(
+                    "PRO/II cannot open this case even though the file set is complete. "
+                    "The .pr1 and its companions are probably from different saves; "
+                    "re-save the case from PRO/II."
+                )
+        return result
+
+    @mcp.tool()
+    def start_extraction(
+        pr1_path: str,
+        categories: list[str] | None = None,
+        database_path: str | None = None,
+        reuse_existing: bool = True,
+    ) -> dict[str, Any]:
+        """Start an isolated COM extraction job and return its run ID immediately.
+
+        When ``reuse_existing`` is true and an identical simulation (same SHA-256)
+        was already extracted with the requested categories, the existing run is
+        returned instead of storing a duplicate copy.
+        """
+        db_path = database_path or str(default_database_path())
+        return job_manager.start(pr1_path, db_path, categories, reuse_existing)
+
+    @mcp.tool()
+    def get_extraction_status(run_id: str) -> dict[str, Any]:
+        """Return progress, extracted categories, warnings, and current status."""
+        state = job_manager.get(run_id)
+        return {key: value for key, value in state.items() if key not in {"started_at"}}
+
+    @mcp.tool()
+    def cancel_extraction(run_id: str) -> dict[str, Any]:
+        """Request cancellation; terminate the worker if a COM call remains hung."""
+        return job_manager.cancel(run_id)
+
+    @mcp.tool()
+    def list_simulation_runs(
+        limit: int = 50, database_path: str | None = None
+    ) -> dict[str, Any]:
+        """List recent persisted extraction runs and their object/warning counts.
+
+        Returns ``{"runs": [...], "run_count": n}``. A bare list would be collapsed
+        to its first element by the MCP result serializer, hiding every other run.
+        """
+        runs = list_runs(database_path or default_database_path(), limit)
+        return {"runs": runs, "run_count": len(runs)}
+
+    @mcp.tool()
+    def query_simulation_db(
+        sql: str, limit: int = 100, database_path: str | None = None
+    ) -> dict[str, Any]:
+        """Execute one bounded, read-only SELECT/WITH query against the SQLite database."""
+        return query_database(database_path or default_database_path(), sql, limit)
+
+    @mcp.tool()
+    def delete_simulation_run(
+        run_id: str, database_path: str | None = None
+    ) -> dict[str, Any]:
+        """Delete one extraction run and all of its objects, warnings, and compositions."""
+        db_path = database_path or str(default_database_path())
+        return {"run_id": run_id, "deleted": delete_run(db_path, run_id)}
+
+    @mcp.tool()
+    def prune_simulation_runs(
+        keep_failed: bool = False, database_path: str | None = None
+    ) -> dict[str, Any]:
+        """Remove failed runs and superseded duplicates, then reclaim disk space."""
+        db_path = database_path or str(default_database_path())
+        removed = prune_runs(db_path, keep_failed)
+        vacuum_database(db_path)
+        return {"removed": removed, "vacuumed": True}
+
+    @mcp.tool()
+    def list_manual_sections(manual: str | None = None) -> dict[str, Any]:
+        """List converted PDF manuals and their TOC-based Markdown sections."""
+        return get_manual_sections(manual)
+
+    @mcp.tool()
+    def get_manual_section(manual: str, section: str) -> str:
+        """Read one generated Markdown section by manual and section slug."""
+        return read_manual_section(manual, section)
+
+    @mcp.tool()
+    def search_manual(
+        query: str, manual: str | None = None, limit: int = 5
+    ) -> dict[str, Any]:
+        """Search converted manuals and return concise matching section excerpts."""
+        return search_manual_sections(query, manual, limit)
+
+    @mcp.resource("proii://database/schema")
+    def database_schema_resource() -> str:
+        """Return the SQLite database schema and read-only query policy."""
+        return json.dumps(schema_description(), indent=2)
+
+    @mcp.resource("proii://manuals")
+    def manuals_manifest_resource() -> str:
+        """Return the manual conversion manifest and section index."""
+        return json.dumps(get_manual_sections(), indent=2, ensure_ascii=False)
+
+    @mcp.resource("proii://manual/{manual}/{section}")
+    def manual_section_resource(manual: str, section: str) -> str:
+        """Return one section of the converted PRO/II manuals."""
+        return read_manual_section(manual, section)
+
+
+def main() -> None:
+    ensure_com_environment()
+    build_server().run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

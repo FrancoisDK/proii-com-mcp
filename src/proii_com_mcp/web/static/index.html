@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRO/II COM MCP</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">P</div>
+      <div>
+        PRO/II COM MCP
+        <div class="brand-sub">Simulation extraction console</div>
+      </div>
+    </div>
+    <div class="topbar-spacer"></div>
+    <div class="conn" id="conn">
+      <span class="dot" id="conn-dot"></span>
+      <span id="conn-text">Connecting…</span>
+    </div>
+  </header>
+
+  <div class="body">
+    <nav class="sidebar">
+      <div class="nav-label">Workspace</div>
+      <button class="nav-item active" data-view="extract">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+        <span>Extract</span>
+      </button>
+      <button class="nav-item" data-view="runs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <span>Runs</span>
+      </button>
+      <button class="nav-item" data-view="query">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg>
+        <span>SQL Query</span>
+      </button>
+      <button class="nav-item" data-view="manuals">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5a2 2 0 012-2h12v18H6a2 2 0 01-2-2V5z"/><path d="M8 7h8M8 11h8"/></svg>
+        <span>Manuals</span>
+      </button>
+      <div class="nav-label">MCP</div>
+      <button class="nav-item" data-view="tools">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a4 4 0 105.6 5.6l-9 9a2 2 0 01-2.8 0l-2.8-2.8a2 2 0 010-2.8l9-9z"/></svg>
+        <span>Tools</span>
+      </button>
+    </nav>
+
+    <main class="main">
+
+      <!-- ============ EXTRACT ============ -->
+      <section class="view active" id="view-extract">
+        <div class="page-head">
+          <h1 class="page-title">Extract simulation</h1>
+          <p class="page-desc">Open a PRO/II case through COM and persist its data to SQLite.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Simulation file</h2>
+            <p class="card-hint">Requires matching .pr2 and .pr3 in the same folder</p>
+          </div>
+          <div class="field">
+            <label class="label" for="pr1-path">Path to .pr1</label>
+            <input class="input" id="pr1-path" type="text" spellcheck="false"
+                   placeholder="C:\path\to\case.pr1">
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btn-inspect">Inspect files</button>
+            <button class="btn" id="btn-verify">Verify with PRO/II</button>
+            <button class="btn btn-primary" id="btn-extract">Start extraction</button>
+            <button class="btn btn-danger" id="btn-cancel" disabled>Cancel</button>
+          </div>
+          <div id="inspect-result" style="margin-top:14px"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Categories</h2>
+            <p class="card-hint">Leave all selected to extract everything</p>
+          </div>
+          <div class="chips" id="category-chips"></div>
+          <div class="btn-row" style="margin-top:14px">
+            <label class="chip" style="cursor:pointer">
+              <input type="checkbox" id="reuse-existing" checked>
+              Reuse identical run
+            </label>
+          </div>
+        </div>
+
+        <div class="card" id="progress-card" style="display:none">
+          <div class="card-head">
+            <h2 class="card-title">Progress</h2>
+            <span class="badge running" id="progress-badge">running</span>
+          </div>
+          <div class="log" id="progress-log"></div>
+        </div>
+      </section>
+
+      <!-- ============ RUNS ============ -->
+      <section class="view" id="view-runs">
+        <div class="page-head">
+          <h1 class="page-title">Extraction runs</h1>
+          <p class="page-desc">Every case stored in the database, newest first.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Runs</h2>
+            <div class="btn-row">
+              <button class="btn btn-sm" id="btn-refresh-runs">Refresh</button>
+              <button class="btn btn-sm btn-danger" id="btn-prune">Prune</button>
+            </div>
+          </div>
+          <div id="runs-table"><div class="empty">Loading…</div></div>
+        </div>
+      </section>
+
+      <!-- ============ QUERY ============ -->
+      <section class="view" id="view-query">
+        <div class="page-head">
+          <h1 class="page-title">Query</h1>
+          <p class="page-desc">Build a query by dragging fields, or write SQL directly.</p>
+        </div>
+
+        <div class="tabs" id="query-tabs">
+          <button class="tab active" data-tab="builder">Builder</button>
+          <button class="tab" data-tab="sql">SQL</button>
+        </div>
+
+        <div class="tab-panel active" id="panel-builder">
+          <div class="builder">
+            <aside class="builder-palette">
+              <div class="card-head" style="margin-bottom:10px">
+                <h2 class="card-title">Fields</h2>
+              </div>
+              <select class="select" id="builder-table"></select>
+              <p class="card-hint" id="builder-table-desc" style="margin:8px 0 12px"></p>
+              <div id="builder-fields" class="palette-fields"></div>
+            </aside>
+
+            <div class="builder-canvas">
+              <div class="dropzone" id="drop-select" data-accept="select">
+                <div class="dropzone-head">
+                  <span class="dropzone-title">Select</span>
+                  <span class="dropzone-hint">drag fields here</span>
+                </div>
+                <div class="dropzone-body" id="drop-select-body"></div>
+              </div>
+
+              <div class="dropzone" id="drop-filter" data-accept="filter">
+                <div class="dropzone-head">
+                  <span class="dropzone-title">Filter</span>
+                  <span class="dropzone-hint">drag fields here to filter</span>
+                </div>
+                <div class="dropzone-body" id="drop-filter-body"></div>
+              </div>
+
+              <div class="dropzone" id="drop-sort" data-accept="sort">
+                <div class="dropzone-head">
+                  <span class="dropzone-title">Sort</span>
+                  <span class="dropzone-hint">drag fields here to order</span>
+                </div>
+                <div class="dropzone-body" id="drop-sort-body"></div>
+              </div>
+
+              <div class="builder-actions">
+                <button class="btn btn-primary" id="btn-builder-run">Run query</button>
+                <button class="btn" id="btn-builder-clear">Clear</button>
+                <label class="chip" style="cursor:pointer">
+                  <input type="checkbox" id="builder-limit-toggle" checked>
+                  Limit
+                </label>
+                <input class="input" id="builder-limit" type="number" value="100" min="1" max="1000" style="width:90px">
+              </div>
+            </div>
+          </div>
+
+          <div class="card" id="builder-result-card" style="display:none">
+            <div class="card-head">
+              <h2 class="card-title">Result</h2>
+              <p class="card-hint" id="builder-meta"></p>
+            </div>
+            <div id="builder-result"></div>
+            <details style="margin-top:12px">
+              <summary class="card-hint" style="cursor:pointer">Generated SQL</summary>
+              <pre class="sql-preview" id="builder-sql"></pre>
+            </details>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="panel-sql">
+        <div class="card">
+          <div class="field">
+            <label class="label" for="sql-input">Query</label>
+            <textarea class="textarea" id="sql-input" spellcheck="false">SELECT r.source_stem, o.object_name,
+       json_extract(o.payload_json, '$.stream."Total Stream Properties"."Total Mass Rate"') AS mass_rate
+FROM extracted_objects o
+JOIN simulation_runs r USING(run_id)
+WHERE o.category = 'streams'
+ORDER BY mass_rate DESC
+LIMIT 25;</textarea>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-run-query">Run query</button>
+            <button class="btn btn-sm" data-sql="SELECT * FROM simulation_runs ORDER BY started_at DESC">Runs</button>
+            <button class="btn btn-sm" data-sql="SELECT component_name, simsci_name, molecular_weight FROM components ORDER BY component_name LIMIT 50">Components</button>
+            <button class="btn btn-sm" data-sql="SELECT stream_name, phase, basis, COUNT(*) AS components FROM stream_compositions GROUP BY 1,2,3 ORDER BY components DESC LIMIT 30">Composition summary</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Result</h2>
+            <p class="card-hint" id="query-meta"></p>
+          </div>
+          <div id="query-result"><div class="empty">Run a query to see results.</div></div>
+        </div>
+        </div>
+      </section>
+
+      <!-- ============ MANUALS ============ -->
+      <section class="view" id="view-manuals">
+        <div class="page-head">
+          <h1 class="page-title">Manuals</h1>
+          <p class="page-desc">Converted PRO/II COM documentation, split by table of contents.</p>
+        </div>
+        <div class="card">
+          <div class="field">
+            <label class="label" for="manual-search">Search</label>
+            <div class="btn-row">
+              <input class="input" id="manual-search" type="text" placeholder="e.g. GetAttribute, RunCalcs, tower" style="flex:1">
+              <button class="btn btn-primary" id="btn-manual-search">Search</button>
+            </div>
+          </div>
+          <div id="manual-results"></div>
+        </div>
+        <div class="card" id="manual-viewer-card" style="display:none">
+          <div class="card-head">
+            <h2 class="card-title" id="manual-viewer-title">Section</h2>
+            <button class="btn btn-sm" id="btn-close-manual">Close</button>
+          </div>
+          <div class="markdown" id="manual-viewer"></div>
+        </div>
+      </section>
+
+      <!-- ============ TOOLS ============ -->
+      <section class="view" id="view-tools">
+        <div class="page-head">
+          <h1 class="page-title">MCP surface</h1>
+          <p class="page-desc">Tools and resources exposed by this server over streamable HTTP.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Endpoint</h2>
+          </div>
+          <dl class="kv">
+            <dt>MCP endpoint</dt><dd id="mcp-endpoint">/mcp</dd>
+            <dt>Database</dt><dd id="db-path">—</dd>
+          </dl>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Tools</h2>
+            <p class="card-hint" id="tools-count"></p>
+          </div>
+          <div id="tools-list"><div class="empty">Loading…</div></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Resources</h2>
+            <p class="card-hint" id="resources-count"></p>
+          </div>
+          <div id="resources-list"><div class="empty">Loading…</div></div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<div class="toast-host" id="toast-host"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
