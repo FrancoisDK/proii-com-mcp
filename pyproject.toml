@@ -29,10 +29,12 @@ web = [
 dev = [
     "pytest>=8",
     "ruff>=0.6",
-    "pint>=0.24",
+    "pint==0.26.2",
+    "pre-commit>=4",
 ]
 
 [project.scripts]
+proii = "proii_com_mcp.cli:main"
 proii-com-mcp = "proii_com_mcp.server:main"
 proii-com-convert-manuals = "proii_com_mcp.manual_converter:main"
 proii-com-web = "proii_com_mcp.web.app:main"
