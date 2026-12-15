@@ -146,3 +146,77 @@ def test_catalog_exposes_every_table_with_fields():
         assert table["fields"], table["name"]
         for field in table["fields"]:
             assert {"name", "label", "type"} <= set(field)
+
+
+def test_stream_property_table_reads_json_from_streams_only():
+    """A virtual stream-property table reads from extracted_objects, restricts
+    to streams, and exposes nested JSON as filterable columns."""
+    sql, params = compile_query(
+        {
+            "table": "total_stream_properties",
+            "fields": ["stream_name", "temperature", "total_mass_rate"],
+            "filters": [{"field": "total_mass_rate", "operator": "gt", "value": "100"}],
+            "sort": [{"field": "temperature", "direction": "desc"}],
+            "limit": 10,
+        }
+    )
+
+    assert 'FROM "extracted_objects"' in sql
+    assert '"extracted_objects"."category" = ?' in sql
+    assert (
+        "json_extract(\"extracted_objects\".payload_json, "
+        "'$.stream.\"Total Stream Properties\".\"Temperature\"') AS \"temperature\""
+    ) in sql
+    assert (
+        "json_extract(\"extracted_objects\".payload_json, "
+        "'$.stream.\"Total Stream Properties\".\"Total Mass Rate\"') > ?"
+    ) in sql
+    # The base stream filter plus the user filter plus the limit.
+    assert params == ["streams", 100.0, 10]
+
+
+def test_vapor_and_liquid_property_tables():
+    vapor_sql, vapor_params = compile_query(
+        {"table": "vapor_stream_properties", "fields": ["stream_name", "vapor_molar_rate"], "limit": 3}
+    )
+    assert (
+        "'$.stream.\"Vapor Properties\".\"Vapor Molar Rate\"'" in vapor_sql
+    )
+    assert vapor_params[0] == "streams"
+
+    liquid_sql, _params = compile_query(
+        {"table": "liquid_stream_properties", "fields": ["stream_name", "liquid_molar_rate"], "limit": 3}
+    )
+    assert (
+        "'$.stream.\"Liquid Properties\".\"Liquid Molar Rate\"'" in liquid_sql
+    )
+
+
+def test_stream_property_table_rejects_unknown_json_field():
+    with pytest.raises(QuerySpecError, match="Unknown field"):
+        compile_query(
+            {
+                "table": "total_stream_properties",
+                "fields": ['temperature"; DROP TABLE x--'],
+                "limit": 1,
+            }
+        )
+
+
+def test_stream_property_aggregate_targets_json_expression():
+    sql, params = compile_query(
+        {
+            "table": "total_stream_properties",
+            "fields": ["stream_name"],
+            "aggregate": {"function": "avg", "field": "temperature", "alias": "avg_t"},
+            "group_by": ["stream_name"],
+            "limit": 5,
+        }
+    )
+
+    assert (
+        "AVG(json_extract(\"extracted_objects\".payload_json, "
+        "'$.stream.\"Total Stream Properties\".\"Temperature\"')) AS \"avg_t\""
+    ) in sql
+    assert 'GROUP BY "extracted_objects"."object_name"' in sql
+    assert params[0] == "streams"
