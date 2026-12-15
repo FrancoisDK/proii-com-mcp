@@ -25,6 +25,7 @@ from ..design import design_status
 from ..jobs import ensure_com_environment
 from ..logging_setup import configure_logging
 from ..query_builder import QuerySpecError, catalog, compile_query
+from ..reports import reports_directory
 from ..server import build_server
 from . import bridge
 
@@ -157,6 +158,8 @@ def create_app() -> FastAPI:
     )
     app.mount(MCP_PATH, mcp_app)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    # Reports are written by the build_report tool and opened from this mount.
+    app.mount("/reports", StaticFiles(directory=reports_directory()), name="reports")
 
     @app.get("/")
     def index() -> FileResponse:

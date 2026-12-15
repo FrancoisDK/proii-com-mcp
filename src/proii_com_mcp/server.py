@@ -27,6 +27,7 @@ from .manuals import (
     read_manual_section,
     search_manual_sections,
 )
+from .reports import write_report
 
 
 def build_server() -> FastMCP:
@@ -159,6 +160,25 @@ def _register(mcp: FastMCP) -> None:
             properties=properties,
             timeout_seconds=timeout_seconds,
         )
+
+    @mcp.tool()
+    def build_report(
+        title: str,
+        tables: list[dict[str, Any]],
+        source: str | None = None,
+    ) -> dict[str, Any]:
+        """Write results to a standalone HTML report instead of a table in chat.
+
+        Use this whenever a result has more than a few rows, or the user wants
+        to keep or share it. ``tables`` is a list of ``{"title", "rows"}``;
+        set ``"kind": "lookup"`` on a table whose rows came from
+        ``get_object_properties`` so each value is shown with its unit.
+
+        Returns the file path and a ``url_path`` that opens the report when the
+        web server is running. The file is self-contained, so it also opens
+        straight from disk.
+        """
+        return write_report(title, tables, source=source)
 
     @mcp.tool()
     def compare_simulation_runs(
