@@ -60,7 +60,8 @@ The FastAPI app serves two things:
 
 Views: **Extract** (inspect a triplet, choose categories, watch progress),
 **Runs** (list, delete, prune), **Compare** (diff two runs of one case),
-**Query** (drag-and-drop builder plus raw SQL), **Manuals** (search and read
+**Query** (drag-and-drop builder plus raw SQL), **Stream lookup** (read one
+stream live and choose its units), **Manuals** (search and read
 converted documentation), and **Tools** (the live MCP tool and resource
 inventory).
 
@@ -336,9 +337,73 @@ FROM extracted_objects
 WHERE run_id = 'RUN_ID' AND category = 'streams';
 ```
 
+## Command line
+
+The same tools the MCP server exposes are available as a `proii` command, so a
+lookup can run from a terminal or a script without a running server.
+
+```powershell
+python -m pip install -e .
+proii stream C:\cases\plant.pr1 R1IN --units kPa=bar --units K=C --units kg/s=t/d
+proii objects C:\cases\plant.pr1 Stream
+proii convert 1 m3/s ft3/h
+proii units mass_rate
+proii doctor
+```
+
+- `stream` reads one stream. `--units FROM=TO` converts values and may be
+  repeated. `--report` writes an HTML report instead.
+- `objects` lists every object of a class in a case, such as its streams.
+- `compare` compares two extraction runs. `--report` writes an HTML report.
+- `units` lists the unit families, or the units in one family.
+- `convert` converts one number between two units of the same quantity.
+- `doctor` checks the environment: COM registration, `TMP`, whether a server
+  is running and has the current unit table, stray PRO/II processes, leftover
+  lookup folders, and whether `git` is on `PATH`.
+- `serve` starts the web and MCP server. `--port` and `--host` choose the
+  address, `--detach` runs it in the background, and `--reload` restarts it
+  when the package changes.
+
+Add `--json` before the subcommand to print any result as JSON, for piping
+into another program.
+
+### Shell completion
+
+Completion suggests case names, the streams of a case, unit symbols and unit
+families. Register it once per shell:
+
+```powershell
+# PowerShell, in $PROFILE
+proii completion-script powershell | Out-String | Invoke-Expression
+```
+
+```bash
+# Bash, in ~/.bashrc
+eval "$(proii completion-script bash)"
+```
+
 ## Development
 
 ```powershell
 python -m pytest
-python -m ruff check src tests
+python -m ruff check src tests scripts
 ```
+
+### Git hooks
+
+Hooks run before every commit: `ruff`, the unit tests including the pint
+check, a check that the generated catalog is consistent, and the full test
+suite. Install them once:
+
+```powershell
+python -m pip install -e ".[dev]"
+pre-commit install
+pre-commit install --hook-type post-commit
+```
+
+The `post-commit` hook restarts a running server when a package file is
+committed, so it never keeps serving old code. Run every hook on every file
+without committing with `pre-commit run --all-files`.
+
+The hooks run the interpreter named by `PROII_PYTHON`, or the project's
+`.venv`. Set `PROII_PYTHON` if your development environment is elsewhere.
