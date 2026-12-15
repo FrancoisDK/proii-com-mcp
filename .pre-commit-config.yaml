@@ -1,0 +1,56 @@
+# Hooks that run before every commit. Install them once with:
+#
+#     pip install -e ".[dev]"
+#     pre-commit install
+#
+# Run all hooks on every file without committing:
+#
+#     pre-commit run --all-files
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff
+        entry: python scripts/pyhook.py -m ruff check
+        language: system
+        files: ^(src|tests|scripts)/.*\.py$
+
+      # The unit table is hand-typed, so every factor is compared against
+      # pint. A test that expected a value computed from a wrong factor once
+      # agreed with the code, which is why this runs on every commit.
+      - id: unit-factors
+        name: unit factors agree with pint
+        entry: python scripts/pyhook.py -m pytest tests/test_units.py tests/test_units_pint.py -q
+        language: system
+        pass_filenames: false
+        files: ^(src/proii_com_mcp/units\.py|tests/test_units(_pint)?\.py)$
+
+      # catalog.py is generated from a live PRO/II case and that source is not
+      # committed, so the hook checks the properties the generator guarantees.
+      - id: catalog
+        name: catalog is internally consistent
+        entry: python scripts/pyhook.py -m pytest tests/test_catalog.py -q
+        language: system
+        pass_filenames: false
+        files: ^(src/proii_com_mcp/catalog\.py|tests/test_catalog\.py)$
+
+      - id: tests
+        name: tests
+        entry: python scripts/pyhook.py -m pytest -q -x
+        language: system
+        pass_filenames: false
+        files: ^(src|tests)/.*\.py$
+
+  # A running server keeps the code it started with, so it serves old unit
+  # factors and old tools after the package changes. This restarts it when a
+  # package file is committed. Install it with: pre-commit install --hook-type post-commit
+  - repo: local
+    hooks:
+      - id: restart-server
+        name: restart a running server
+        entry: python scripts/pyhook.py -m proii_com_mcp.serve restart-if-running
+        language: system
+        pass_filenames: false
+        files: ^src/proii_com_mcp/.*\.py$
+        stages: [post-commit]
