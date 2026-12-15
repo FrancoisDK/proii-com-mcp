@@ -21,6 +21,7 @@ from .design import _flatten, call_design_tool, design_status
 from .files import inspect_simulation_files, probe_case_readable
 from .jobs import ensure_com_environment, job_manager
 from .logging_setup import configure_logging
+from .lookup import run_lookup
 from .manuals import list_manual_sections as get_manual_sections
 from .manuals import (
     read_manual_section,
@@ -120,6 +121,44 @@ def _register(mcp: FastMCP) -> None:
         """Delete one extraction run and all of its objects, warnings, and compositions."""
         db_path = database_path or str(default_database_path())
         return {"run_id": run_id, "deleted": delete_run(db_path, run_id)}
+
+    @mcp.tool()
+    def get_object_properties(
+        pr1_path: str,
+        action: str,
+        class_name: str | None = None,
+        object_name: str | None = None,
+        properties: list[str] | None = None,
+        timeout_seconds: float = 60.0,
+    ) -> dict[str, Any]:
+        """Read simulation data live from PRO/II through COM.
+
+        Use ``action`` to choose what to do:
+
+        - ``"classes"``: list every class with verified attributes and the
+          number of objects of that class in this case.
+        - ``"objects"``: list the names of every object of ``class_name``.
+        - ``"properties"``: read ``properties`` of ``object_name`` in
+          ``class_name``. Omit ``properties`` to read every verified attribute.
+
+        Only attributes verified against a live PRO/II database are read, so a
+        value is never guessed. ``properties`` may also name a derived
+        property; ``mass_rate`` on a stream is molar rate times molecular
+        weight, because PRO/II does not expose a stream mass rate directly.
+
+        Each row carries ``value`` and ``unit`` in SI (kelvin, kilopascals,
+        per second), which is the basis of raw database values, and
+        ``display_value`` in the units this case shows in PRO/II. PRO/II does
+        not report the name of that display unit, so rely on the SI value.
+        """
+        return run_lookup(
+            pr1_path,
+            action,
+            class_name=class_name,
+            object_name=object_name,
+            properties=properties,
+            timeout_seconds=timeout_seconds,
+        )
 
     @mcp.tool()
     def compare_simulation_runs(

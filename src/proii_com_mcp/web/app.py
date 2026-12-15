@@ -52,6 +52,15 @@ class QueryRequest(BaseModel):
     limit: int = Field(default=200, ge=1, le=1000)
 
 
+class LookupRequest(BaseModel):
+    pr1_path: str
+    action: str
+    class_name: str | None = None
+    object_name: str | None = None
+    properties: list[str] | None = None
+    timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+
+
 class CompareRequest(BaseModel):
     baseline_run_id: str
     candidate_run_id: str
@@ -291,6 +300,24 @@ def create_app() -> FastAPI:
             )
         except Exception as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @app.post("/api/lookup")
+    async def lookup(payload: LookupRequest) -> JSONResponse:
+        try:
+            result = await bridge_client.call_tool(
+                "get_object_properties",
+                {
+                    "pr1_path": payload.pr1_path,
+                    "action": payload.action,
+                    "class_name": payload.class_name,
+                    "object_name": payload.object_name,
+                    "properties": payload.properties,
+                    "timeout_seconds": payload.timeout_seconds,
+                },
+            )
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return JSONResponse(result)
 
     @app.post("/api/compare")
     async def compare(payload: CompareRequest) -> JSONResponse:

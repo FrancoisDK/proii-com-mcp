@@ -1,0 +1,177 @@
+"""Tests for the live property lookup, using a stand-in COM database."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from proii_com_mcp import catalog, lookup
+
+
+class _FakeDatabase:
+    """Implements the few COM calls the lookup makes, with fixed values."""
+
+    def __init__(self, objects: dict[str, list[str]], values: dict[tuple[str, str, str], object]):
+        self._objects = objects
+        self._values = values
+
+    def GetObjectCount(self, class_name: str) -> int:
+        return len(self._objects.get(class_name, []))
+
+    def GetObjectNames(self, class_name: str, index: int) -> str:
+        return self._objects[class_name][index]
+
+    def ActivateObject(self, class_name: str, object_name: str):
+        if object_name in self._objects.get(class_name, []):
+            return _FakeObject(self._values, class_name, object_name)
+        return None
+
+    def ConvertValue(self, value, unit_code, source, target):
+        # A stand-in for PRO/II's conversion: kelvin to celsius, and a fixed
+        # factor for everything else, so tests can tell the two values apart.
+        if unit_code == "TEMP":
+            return value - 273.15
+        return value * 10.0
+
+
+class _FakeObject:
+    def __init__(self, values, class_name, object_name):
+        self._values = values
+        self._class = class_name
+        self._name = object_name
+
+    def GetAttribute(self, attribute: str):
+        return self._values.get((self._class, self._name, attribute))
+
+
+def _database(overrides: dict | None = None) -> _FakeDatabase:
+    values = {
+        ("Stream", "FEED", "Temperature"): 350.0,
+        ("Stream", "FEED", "Pressure"): 5000.0,
+        ("Stream", "FEED", "TotalMolarRate"): 2.0,
+        ("Stream", "FEED", "InertWeightRate"): 0.0,
+        ("SrBulkProp", "FEED", "BulkMwOfPhase"): 18.0,
+        ("Stream", "EMPTY", "Temperature"): None,
+    }
+    if overrides:
+        values.update(overrides)
+    return _FakeDatabase({"Stream": ["FEED", "EMPTY"], "SrBulkProp": ["FEED"]}, values)
+
+
+def test_reads_a_verified_attribute_with_raw_and_display_values():
+    rows = lookup.read_properties(_database(), "Stream", "FEED", ["Temperature"])
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["value"] == 350.0
+    assert row["unit"] == "K"
+    assert row["display_value"] == pytest.approx(76.85)
+    assert row["derived"] is False
+
+
+def test_pressure_is_reported_in_kilopascals():
+    """Raw values are SI, so a pressure is kPa rather than an unnamed code."""
+    row = lookup.read_properties(_database(), "Stream", "FEED", ["Pressure"])[0]
+
+    assert row["value"] == 5000.0
+    assert row["unit"] == "kPa"
+
+
+def test_mass_rate_is_derived_from_molar_rate_and_molecular_weight():
+    """PRO/II exposes no stream mass rate, so it is computed as in stream.py."""
+    row = lookup.read_properties(_database(), "Stream", "FEED", ["mass_rate"])[0]
+
+    assert row["value"] == pytest.approx(36.0)
+    assert row["unit"] == "kg/s"
+    assert row["derived"] is True
+    assert "TotalMolarRate" in row["formula"]
+
+
+def test_a_blank_value_is_reported_as_unavailable():
+    """A property with no value is not returned as null; it is named as missing."""
+    with pytest.raises(lookup.LookupError, match="Not available: Temperature"):
+        lookup.read_properties(_database(), "Stream", "EMPTY", ["Temperature"])
+
+
+def test_a_blank_property_is_listed_as_unavailable_beside_the_others():
+    database = _database({("Stream", "FEED", "Pressure"): None})
+
+    rows = lookup.read_properties(database, "Stream", "FEED", ["Temperature", "Pressure"])
+
+    assert [row["property"] for row in rows] == ["Temperature"]
+    assert rows[0]["unavailable"] == ["Pressure"]
+
+
+def test_an_unverified_property_is_rejected():
+    with pytest.raises(lookup.LookupError, match="TotalMassRate"):
+        lookup.read_properties(_database(), "Stream", "FEED", ["TotalMassRate"])
+
+
+def test_a_class_with_no_verified_attributes_is_rejected():
+    with pytest.raises(lookup.LookupError, match="has no verified attributes"):
+        lookup.read_properties(_database(), "NoSuchClass", "FEED")
+
+
+def test_an_object_that_does_not_exist_is_rejected():
+    with pytest.raises(lookup.LookupError, match="could not open"):
+        lookup.read_properties(_database(), "Stream", "MISSING", ["Temperature"])
+
+
+def test_reading_every_attribute_skips_blank_ones():
+    rows = lookup.read_properties(_database(), "Stream", "FEED")
+
+    names = {row["property"] for row in rows}
+    assert "Temperature" in names
+    assert "Pressure" in names
+    # Attributes with no value are left out rather than returned as null.
+    assert all(row["value"] is not None for row in rows)
+
+
+def test_nan_is_treated_as_blank():
+    database = _database({("Stream", "FEED", "Temperature"): math.nan})
+
+    with pytest.raises(lookup.LookupError):
+        lookup.read_properties(database, "Stream", "FEED", ["Temperature"])
+
+
+def test_list_classes_counts_objects_and_attributes():
+    rows = lookup.list_classes(_database())
+
+    stream = next(row for row in rows if row["class"] == "Stream")
+    assert stream["object_count"] == 2
+    assert stream["attribute_count"] == len(catalog.attributes_for("Stream"))
+    # A class with objects sorts above one without.
+    assert rows[0]["object_count"] >= rows[-1]["object_count"]
+
+
+def test_list_objects_returns_every_name():
+    assert lookup.list_objects(_database(), "Stream") == ["FEED", "EMPTY"]
+
+
+def test_list_objects_rejects_an_unknown_class():
+    class _RaisesOnCount(_FakeDatabase):
+        def GetObjectCount(self, class_name: str) -> int:
+            raise RuntimeError("no such class")
+
+    with pytest.raises(lookup.LookupError, match="does not recognise"):
+        lookup.list_objects(_RaisesOnCount({}, {}), "NoSuchClass")
+
+
+def test_a_missing_file_is_rejected_before_any_worker_starts(tmp_path):
+    with pytest.raises(lookup.LookupError, match="does not exist"):
+        lookup.run_lookup(str(tmp_path / "missing.pr1"), "classes")
+
+
+def test_the_catalog_only_holds_verified_entries():
+    """The generated catalog must stay consistent with its own helpers."""
+    for (owner, attribute), (unit, _type, _label) in catalog.ATTRIBUTES.items():
+        assert catalog.lookup(owner, attribute)["attribute"] == attribute
+        assert unit == "" or unit in catalog.UNIT_CODES
+    assert set(catalog.classes()) == {owner for owner, _ in catalog.ATTRIBUTES}
+
+
+def test_the_stream_mass_rate_is_not_in_the_catalog():
+    """PRO/II returns None for it, so it must be derived rather than read."""
+    assert catalog.lookup("Stream", "TotalMassRate") is None
+    assert "mass_rate" in lookup.DERIVED
