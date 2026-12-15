@@ -13,6 +13,10 @@ The factor is the size of one unit in base units, so one t/d is 1/86.4 kg/s:
 
 Temperature is the one family with a non-zero offset, because a temperature
 scale has a different zero point rather than a different size.
+
+Every factor is checked against the pint library by ``tests/test_units_pint.py``.
+A barrel is the 42 US gallon oil barrel, not the smaller beer barrel that pint
+defines by default.
 """
 
 from __future__ import annotations
@@ -62,13 +66,13 @@ FAMILIES: dict[str, dict[str, Unit]] = {
         "kg/d": _u("kg/d", 1 / 86400, name="kilograms per day"),
         "t/d": _u("t/d", 1 / 86.4, name="tonnes per day"),
         "t/h": _u("t/h", 1 / 3.6, name="tonnes per hour"),
-        "lb/h": _u("lb/h", 4.5359237e-4, name="pounds per hour"),
+        "lb/h": _u("lb/h", 1.259978805555556e-4, name="pounds per hour"),
         "lb/s": _u("lb/s", 0.45359237, name="pounds per second"),
     },
     "molar_rate": {
         "kg-mol/s": _u("kg-mol/s", 1.0, name="kilogram-moles per second"),
         "kmol/h": _u("kmol/h", 1 / 3600, name="kilogram-moles per hour"),
-        "mol/s": _u("mol/s", 1000.0, name="moles per second"),
+        "mol/s": _u("mol/s", 0.001, name="moles per second"),
         "lbmol/h": _u("lbmol/h", 0.45359237 / 3600, name="pound-moles per hour"),
     },
     "volume_rate": {
@@ -77,9 +81,16 @@ FAMILIES: dict[str, dict[str, Unit]] = {
         "m3/d": _u("m3/d", 1 / 86400, name="cubic metres per day"),
         "L/s": _u("L/s", 0.001, name="litres per second"),
         "L/min": _u("L/min", 1 / 60000, name="litres per minute"),
-        "ft3/h": _u("ft3/h", 2.8316846592e-5, name="cubic feet per hour"),
-        "bbl/d": _u("bbl/d", 1.8401307288e-6, name="barrels per day"),
-        "MMSCFD": _u("MMSCFD", 3.2774129287e-4, name="million standard cubic feet per day"),
+        "ft3/h": _u("ft3/h", 7.865790719999999e-06, name="cubic feet per hour"),
+        "bbl/d": _u("bbl/d", 1.840130728333333e-06, name="barrels per day"),
+        "MMSCFD": _u("MMSCFD", 0.3277412799999999, name="million standard cubic feet per day"),
+    },
+    "volume": {
+        "m3": _u("m3", 1.0, name="cubic metre"),
+        "L": _u("L", 0.001, name="litre"),
+        "ft3": _u("ft3", 0.028316846592, name="cubic foot"),
+        "bbl": _u("bbl", 0.158987294928, name="barrel (42 US gallons)"),
+        "gal": _u("gal", 0.003785411784, name="US gallon"),
     },
     "mass": {
         "kg": _u("kg", 1.0, name="kilogram"),
@@ -97,8 +108,8 @@ FAMILIES: dict[str, dict[str, Unit]] = {
         "kW": _u("kW", 1.0, name="kilowatt"),
         "W": _u("W", 0.001, name="watt"),
         "MW": _u("MW", 1000.0, name="megawatt"),
-        "Btu/h": _u("Btu/h", 2.9307107017e-4, name="British thermal units per hour"),
-        "MMBtu/h": _u("MMBtu/h", 293.07107017, name="million British thermal units per hour"),
+        "Btu/h": _u("Btu/h", 0.00029307111111111114, name="British thermal units per hour"),
+        "MMBtu/h": _u("MMBtu/h", 293.0711111111111, name="million British thermal units per hour"),
     },
     "length": {
         "m": _u("m", 1.0, name="metre"),
@@ -116,12 +127,12 @@ FAMILIES: dict[str, dict[str, Unit]] = {
     "enthalpy": {
         "kJ/kg": _u("kJ/kg", 1.0, name="kilojoules per kilogram"),
         "J/kg": _u("J/kg", 0.001, name="joules per kilogram"),
-        "Btu/lb": _u("Btu/lb", 2.326, name="British thermal units per pound"),
+        "Btu/lb": _u("Btu/lb", 2.326000324917282, name="British thermal units per pound"),
     },
     "heat_capacity": {
         "kJ/kg-K": _u("kJ/kg-K", 1.0, name="kilojoules per kilogram kelvin"),
         "J/kg-K": _u("J/kg-K", 0.001, name="joules per kilogram kelvin"),
-        "Btu/lb-F": _u("Btu/lb-F", 4.1868, name="British thermal units per pound degree Fahrenheit"),
+        "Btu/lb-F": _u("Btu/lb-F", 4.186800584851107, name="British thermal units per pound degree Fahrenheit"),
     },
     "viscosity": {
         "Pa-s": _u("Pa-s", 1.0, name="pascal second"),

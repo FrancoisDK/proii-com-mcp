@@ -28,7 +28,7 @@ from proii_com_mcp import units
         (1000.0, "kW", "MW", 1.0),
         (0.3048, "m", "ft", 1.0),
         (1.0, "kg", "lb", 2.20462),
-        (1.0, "m3/s", "ft3/h", 35314.7),
+        (1.0, "m3/s", "ft3/h", 127132.8),
     ],
 )
 def test_known_conversions(value, source, target, expected):
