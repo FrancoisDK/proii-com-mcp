@@ -169,27 +169,40 @@ def _register(mcp: FastMCP) -> None:
     @mcp.tool()
     def build_report(
         title: str,
-        tables: list[dict[str, Any]],
+        tables: list[dict[str, Any]] | None = None,
         source: str | None = None,
+        blocks: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Write results to a standalone HTML report instead of a table in chat.
 
         Use this whenever a result has more than a few rows, or the user wants
-        to keep or share it. ``tables`` is a list of ``{"title", "rows"}``;
-        set ``"kind": "lookup"`` on a table whose rows came from
-        ``get_object_properties`` so each value is shown with its unit.
+        to keep or share it. Prefer ``blocks``, which lets a report mix any of
+        these in any order:
 
-        For a complete stream result, call ``get_object_properties`` with
-        ``action: "stream"`` and pass its ``result`` to this tool as
-        ``{"title": ..., "kind": "stream", "stream": result}``. The report then
-        shows the overall values, each phase's properties and each phase's
-        composition as separate tables.
+        - ``{"type": "heading", "text": ...}``: a heading. ``level`` is 2 to 4.
+        - ``{"type": "paragraph", "text": ...}``: explanatory text.
+        - ``{"type": "table", "title": ..., "rows": [...], "kind": ...}``: a
+          table. ``kind`` is ``"lookup"`` for rows from
+          ``get_object_properties``, ``"stream"`` for a complete stream result
+          passed under ``"stream"``, or omitted for plain rows.
+        - ``{"type": "key_values", "values": [{"label", "value", "unit"}]}``:
+          a few important numbers shown prominently.
+        - ``{"type": "section", "title": ..., "blocks": [...]}``: a titled
+          group of the blocks above.
+
+        Any titled table or section is collapsible. It starts open when short
+        and collapsed when it holds a table longer than 12 rows; set
+        ``"open": true`` or ``false`` to choose. Collapsing needs no script, so
+        the file stays self-contained.
+
+        ``tables`` is the older input and still works: a list of
+        ``{"title", "rows", "kind"}`` rendered in order.
 
         Returns the file path and a ``url_path`` that opens the report when the
         web server is running. The file is self-contained, so it also opens
         straight from disk.
         """
-        return write_report(title, tables, source=source)
+        return write_report(title, tables, source=source, blocks=blocks)
 
     @mcp.tool()
     def compare_simulation_runs(

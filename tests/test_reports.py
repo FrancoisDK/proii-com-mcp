@@ -247,3 +247,188 @@ def test_report_labels_a_gauge_display_value():
     assert "42</span>" in document or ">42<" in document
     assert "gauge</span>" in document
     assert "case units</span>" in document
+
+
+def _rows(count: int) -> list[dict]:
+    return [{"name": f"row {index}", "value": float(index)} for index in range(count)]
+
+
+def test_blocks_render_in_the_order_given():
+    document = reports.render_report(
+        "T", blocks=[
+            {"type": "heading", "text": "First"},
+            {"type": "paragraph", "text": "About this"},
+            {"type": "table", "title": "Data", "rows": [{"a": 1}]},
+        ],
+    )
+
+    text = _strip(document)
+    assert text.index("First") < text.index("About this") < text.index("Data")
+
+
+def test_heading_level_is_clamped_to_a_safe_range():
+    document = reports.render_report(
+        "T", blocks=[{"type": "heading", "text": "Deep", "level": 99}]
+    )
+
+    assert "<h4>Deep</h4>" in document
+
+
+def test_a_short_table_is_open_by_default():
+    document = reports.render_report(
+        "T", blocks=[{"type": "table", "title": "Short", "rows": _rows(3)}]
+    )
+
+    assert "<details open><summary>Short</summary>" in document
+
+
+def test_a_long_table_is_collapsed_by_default():
+    """A long table should not push the rest of the report off the page."""
+    document = reports.render_report(
+        "T", blocks=[{"type": "table", "title": "Long", "rows": _rows(40)}]
+    )
+
+    assert "<details><summary>Long</summary>" in document
+    assert "<details open>" not in document
+
+
+def test_the_open_setting_overrides_the_length_rule():
+    open_doc = reports.render_report(
+        "T", blocks=[{"type": "table", "title": "Long", "rows": _rows(40), "open": True}]
+    )
+    closed_doc = reports.render_report(
+        "T", blocks=[{"type": "table", "title": "Short", "rows": _rows(3), "open": False}]
+    )
+
+    assert "<details open><summary>Long</summary>" in open_doc
+    assert "<details><summary>Short</summary>" in closed_doc
+
+
+def test_a_table_without_a_title_is_not_collapsed():
+    document = reports.render_report("T", blocks=[{"type": "table", "rows": [{"a": 1}]}])
+
+    assert "<details" not in document
+
+
+def test_a_section_groups_blocks_under_one_collapsible_heading():
+    document = reports.render_report(
+        "T",
+        blocks=[
+            {
+                "type": "section",
+                "title": "Vapor phase",
+                "blocks": [
+                    {"type": "paragraph", "text": "Properties"},
+                    {"type": "table", "title": "Composition", "rows": _rows(20)},
+                ],
+            }
+        ],
+    )
+
+    # The section holds a long table, so the whole section starts collapsed.
+    assert "<details><summary>Vapor phase</summary>" in document
+    assert "Properties" in document
+    # The long table inside is collapsed on its own as well.
+    assert "<details><summary>Composition</summary>" in document
+
+
+def test_a_section_holding_a_long_table_is_collapsed_by_default():
+    document = reports.render_report(
+        "T",
+        blocks=[
+            {
+                "type": "section",
+                "title": "Big",
+                "blocks": [{"type": "table", "title": "Many", "rows": _rows(30)}],
+            }
+        ],
+    )
+
+    assert "<details><summary>Big</summary>" in document
+
+
+def test_an_empty_section_is_left_out():
+    document = reports.render_report(
+        "T", blocks=[{"type": "section", "title": "Empty", "blocks": []}]
+    )
+
+    assert "Empty" not in document
+
+
+def test_key_values_show_label_value_and_unit():
+    document = reports.render_report(
+        "T",
+        blocks=[
+            {
+                "type": "key_values",
+                "values": [
+                    {"label": "Temperature", "value": 329.7637, "unit": "K"},
+                    {"label": "Pressure", "value": 4301.325, "unit": "kPa"},
+                ],
+            }
+        ],
+    )
+
+    assert "Temperature" in document and "Pressure" in document
+    assert ">329.764<" in document or ">329.764</span>" in document
+    assert "kPa" in document
+
+
+def test_key_values_keep_the_exact_value_in_a_tooltip():
+    document = reports.render_report(
+        "T",
+        blocks=[{"type": "key_values", "values": [{"label": "T", "value": 329.7637320676028}]}],
+    )
+
+    assert 'title="329.7637320676028"' in document
+
+
+def test_block_text_is_escaped():
+    document = reports.render_report(
+        "T",
+        blocks=[
+            {"type": "heading", "text": "<script>alert(1)</script>"},
+            {"type": "paragraph", "text": "<img src=x onerror=alert(1)>"},
+        ],
+    )
+
+    assert "<script>alert(1)</script>" not in document
+    assert "<img src=x" not in document
+
+
+def test_an_unknown_block_type_is_rejected():
+    with pytest.raises(reports.ReportError, match="Unknown block type 'chart'"):
+        reports.render_report("T", blocks=[{"type": "chart"}])
+
+
+def test_a_block_without_a_type_is_rejected():
+    with pytest.raises(reports.ReportError, match="Block 0 must be an object"):
+        reports.render_report("T", blocks=[{"text": "no type"}])
+
+
+def test_a_report_needs_at_least_one_block():
+    with pytest.raises(reports.ReportError, match="at least one block"):
+        reports.render_report("T", blocks=[])
+
+
+def test_a_section_needs_a_title():
+    with pytest.raises(reports.ReportError, match="section block needs a title"):
+        reports.render_report("T", blocks=[{"type": "section", "blocks": []}])
+
+
+def test_a_stream_result_is_collapsed_as_a_whole():
+    document = reports.render_report(
+        "T",
+        blocks=[{"type": "table", "title": "Stream", "kind": "stream", "stream": _stream_result()}],
+    )
+
+    assert "<details><summary>Stream</summary>" in document
+
+
+def test_the_report_contains_no_script():
+    """Collapsing uses the native details element, so the file needs no script."""
+    document = reports.render_report(
+        "T", blocks=[{"type": "table", "title": "Long", "rows": _rows(40)}]
+    )
+
+    assert "<script" not in document

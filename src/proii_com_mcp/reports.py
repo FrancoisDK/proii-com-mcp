@@ -64,6 +64,37 @@ td.mono { font-family: var(--mono); font-size: 12px; }
 .tag.missing { border-color: var(--warn); color: var(--warn); }
 .empty { color: var(--text-dim); font-style: italic; padding: 14px; }
 footer { color: var(--text-dim); font-size: 12px; border-top: 1px solid var(--border); padding-top: 14px; }
+h3 { font-size: 14px; margin: 26px 0 8px; }
+p.text { margin: 0 0 14px; max-width: 80ch; }
+details {
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel);
+  margin-bottom: 14px; overflow: hidden;
+}
+details > summary {
+  cursor: pointer; padding: 10px 14px; font-weight: 600; font-size: 13px;
+  background: var(--bg-head); list-style: none; user-select: none;
+}
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before {
+  content: ""; display: inline-block; width: 0; height: 0; margin-right: 10px;
+  border-left: 5px solid var(--text-dim);
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  transition: transform .12s; vertical-align: middle;
+}
+details[open] > summary::before { transform: rotate(90deg); }
+details > summary:hover { color: var(--accent); }
+details .details-body { padding: 4px 14px 14px; }
+details table { border: none; border-radius: 0; }
+.key-values { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+.key-value {
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel);
+  padding: 10px 16px; min-width: 140px;
+}
+.key-value .kv-label { color: var(--text-dim); font-size: 12px; margin-bottom: 2px; }
+.key-value .kv-value {
+  font-family: var(--mono); font-size: 18px; font-variant-numeric: tabular-nums;
+}
+.key-value .kv-unit { color: var(--text-dim); font-size: 12px; margin-left: 4px; }
 @media print {
   body { background: #fff; color: #111; padding: 0; }
   header, footer { border-color: #ccc; }
@@ -72,6 +103,9 @@ footer { color: var(--text-dim); font-size: 12px; border-top: 1px solid var(--bo
   th, td { border-color: #ddd; }
   .meta, .note, .unit, footer { color: #555; }
   tbody tr:hover { background: inherit; }
+  details { border-color: #ccc; background: #fff; }
+  details > summary { background: #f2f2f2; }
+  details:not([open]) > .details-body { display: block; }
 }
 """
 
@@ -299,11 +333,152 @@ def _render_section(table: dict[str, Any]) -> str:
     return f"<section><h2>{title}</h2>{note_html}{content}</section>"
 
 
+#: A table with more rows than this is collapsed by default, so a long
+#: composition list does not push everything else off the page.
+LONG_TABLE_ROWS = 12
+
+#: Block types a report may contain.
+BLOCK_TYPES = ("heading", "paragraph", "table", "key_values", "section")
+
+
+def _collapsible(title: str, inner: str, open_by_default: bool, note: str = "") -> str:
+    """Wrap content in a native details element.
+
+    No script is involved, so the report stays one self-contained file that
+    works from disk, from a link, or as an email attachment.
+    """
+    open_attribute = " open" if open_by_default else ""
+    note_html = f'<p class="note">{html.escape(note)}</p>' if note else ""
+    return (
+        f"<details{open_attribute}><summary>{html.escape(title)}</summary>"
+        f'<div class="details-body">{note_html}{inner}</div></details>'
+    )
+
+
+def _render_heading(block: dict[str, Any]) -> str:
+    level = block.get("level", 2)
+    try:
+        level = int(level)
+    except (TypeError, ValueError):
+        level = 2
+    level = min(max(level, 2), 4)
+    return f"<h{level}>{html.escape(_text(block.get('text') or ''))}</h{level}>"
+
+
+def _render_paragraph(block: dict[str, Any]) -> str:
+    return f'<p class="text">{html.escape(_text(block.get("text") or ""))}</p>'
+
+
+def _render_key_values(block: dict[str, Any]) -> str:
+    """Show a few important numbers prominently.
+
+    Each entry is ``{"label", "value", "unit"}``. The value is shown to the
+    same readable precision as a table, with the exact value in a tooltip.
+    """
+    items = []
+    for entry in block.get("values") or []:
+        if not isinstance(entry, dict):
+            raise ReportError("Each key value needs a label and a value.")
+        label = html.escape(_text(entry.get("label") or ""))
+        value = _number_cell(entry.get("value"))
+        unit = html.escape(_text(entry.get("unit") or ""))
+        unit_html = f'<span class="kv-unit">{unit}</span>' if unit else ""
+        items.append(
+            f'<div class="key-value"><div class="kv-label">{label}</div>'
+            f'<div class="kv-value">{value}{unit_html}</div></div>'
+        )
+    if not items:
+        return ""
+    return f'<div class="key-values">{"".join(items)}</div>'
+
+
+def _render_table_block(block: dict[str, Any]) -> str:
+    """Render a table block, collapsing it by default when it is long."""
+    rows = block.get("rows") or []
+    kind = block.get("kind")
+    if kind == "lookup":
+        content = _render_lookup_table(rows)
+    elif kind == "stream":
+        content = _render_stream(block.get("stream") or {})
+    else:
+        content = _render_table(rows)
+
+    title = block.get("title")
+    if not title:
+        return content
+    # A stream result already contains several titled tables, so it is
+    # collapsed as a whole rather than table by table.
+    long_table = kind == "stream" or len(rows) > LONG_TABLE_ROWS
+    if "open" in block:
+        open_by_default = bool(block["open"])
+    else:
+        open_by_default = not long_table
+    return _collapsible(_text(title), content, open_by_default, _text(block.get("note") or ""))
+
+
+def _render_section_block(block: dict[str, Any]) -> str:
+    """Render a titled group of blocks, optionally collapsible."""
+    title = block.get("title")
+    if not title:
+        raise ReportError("A section block needs a title.")
+    inner = "".join(_render_block(child) for child in block.get("blocks") or [])
+    if not inner:
+        return ""
+    if "open" in block:
+        open_by_default = bool(block["open"])
+    else:
+        # A section is open unless it holds a long table, which is collapsed.
+        open_by_default = not any(
+            child.get("type") == "table" and len(child.get("rows") or []) > LONG_TABLE_ROWS
+            for child in block.get("blocks") or []
+        )
+    return _collapsible(_text(title), inner, open_by_default, _text(block.get("note") or ""))
+
+
+def _render_block(block: dict[str, Any]) -> str:
+    if not isinstance(block, dict):
+        raise ReportError("Each block must be an object with a 'type'.")
+    kind = block.get("type")
+    if kind == "heading":
+        return _render_heading(block)
+    if kind == "paragraph":
+        return _render_paragraph(block)
+    if kind == "key_values":
+        return _render_key_values(block)
+    if kind == "table":
+        return _render_table_block(block)
+    if kind == "section":
+        return _render_section_block(block)
+    raise ReportError(
+        f"Unknown block type {kind!r}. Valid types: {', '.join(BLOCK_TYPES)}."
+    )
+
+
+def _validate_blocks(blocks: list[Any], top_level: bool = True) -> None:
+    """Check the block list before rendering, so errors name the bad block.
+
+    An empty section is allowed and simply renders nothing; only a report
+    with no blocks at all is an error.
+    """
+    if not blocks:
+        if top_level:
+            raise ReportError("A report needs at least one block.")
+        return
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict) or not block.get("type"):
+            raise ReportError(f"Block {index} must be an object with a 'type'.")
+        if block.get("type") == "section":
+            if not block.get("title"):
+                raise ReportError("A section block needs a title.")
+            _validate_blocks(block.get("blocks") or [], top_level=False)
+
+
 def render_report(
     title: str,
-    tables: list[dict[str, Any]],
+    tables: list[dict[str, Any]] | None = None,
     source: str | None = None,
     generated_at: datetime | None = None,
+    blocks: list[dict[str, Any]] | None = None,
 ) -> str:
     """Return the complete HTML document for a report.
 
@@ -311,9 +486,9 @@ def render_report(
     ``kind`` is ``"lookup"`` for rows from the property lookup, which carry a
     unit and a display value, and anything else for plain rows.
     """
-    if not tables:
+    if blocks is None and not tables:
         raise ReportError("A report needs at least one table.")
-    for table in tables:
+    for table in tables if blocks is None else []:
         if not isinstance(table, dict) or not table.get("title"):
             raise ReportError("Each table needs a title.")
         if table.get("kind") == "stream":
@@ -323,10 +498,15 @@ def render_report(
         if not isinstance(table.get("rows", []), list):
             raise ReportError(f"Table '{table.get('title')}' has rows that are not a list.")
 
+    if blocks is not None:
+        _validate_blocks(blocks)
+        body = "".join(_render_block(block) for block in blocks)
+    else:
+        body = "".join(_render_section(table) for table in tables)
+
     moment = generated_at or datetime.now(timezone.utc)
     stamp = moment.strftime("%Y-%m-%d %H:%M UTC")
     source_html = f"<span>Source: {html.escape(source)}</span>" if source else ""
-    body = "".join(_render_section(table) for table in tables)
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
@@ -345,16 +525,17 @@ def render_report(
 
 def write_report(
     title: str,
-    tables: list[dict[str, Any]],
+    tables: list[dict[str, Any]] | None = None,
     source: str | None = None,
     directory: Path | None = None,
+    blocks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Write a report to the reports folder and return its path and URL path.
 
     The file name is unique, so building the same report twice never overwrites
     an earlier one.
     """
-    document = render_report(title, tables, source=source)
+    document = render_report(title, tables or [], source=source, blocks=blocks)
     target = directory or reports_directory()
     target.mkdir(parents=True, exist_ok=True)
     moment = datetime.now(timezone.utc)
