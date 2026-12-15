@@ -47,6 +47,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5a2 2 0 012-2h12v18H6a2 2 0 01-2-2V5z"/><path d="M8 7h8M8 11h8"/></svg>
         <span>Manuals</span>
       </button>
+      <button class="nav-item" data-view="lookup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <span>Stream lookup</span>
+      </button>
       <div class="nav-label">MCP</div>
       <button class="nav-item" data-view="tools">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a4 4 0 105.6 5.6l-9 9a2 2 0 01-2.8 0l-2.8-2.8a2 2 0 010-2.8l9-9z"/></svg>
@@ -124,6 +128,58 @@
       </section>
 
       <!-- ============ COMPARE ============ -->
+      <section class="view" id="view-lookup">
+        <div class="page-head">
+          <h1 class="page-title">Stream lookup</h1>
+          <p class="page-desc">Read a stream live from PRO/II and show it in the units you choose.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Pick a stream</h2>
+            <div class="btn-row">
+              <button class="btn btn-sm btn-primary" id="btn-lookup-run">Read stream</button>
+            </div>
+          </div>
+          <div class="compare-pickers">
+            <label class="field">
+              <span>Case (.pr1)</span>
+              <input class="select" id="lookup-case" placeholder="C:\cases\plant.pr1" />
+            </label>
+            <label class="field">
+              <span>Stream</span>
+              <input class="select" id="lookup-stream" placeholder="R1IN" />
+            </label>
+          </div>
+          <fieldset class="lookup-units">
+            <legend>Units</legend>
+            <label><input type="checkbox" id="unit-pressure" checked /> Pressure in bar</label>
+            <label><input type="checkbox" id="unit-temperature" checked /> Temperature in &deg;C</label>
+            <label><input type="checkbox" id="unit-mass" checked /> Mass flow in t/d</label>
+            <label><input type="checkbox" id="unit-volume" checked /> Volume flow in m&sup3;/h</label>
+          </fieldset>
+          <p class="hint">Values are read live through COM. The case is copied first, so your file is never modified.</p>
+        </div>
+        <div class="card" id="lookup-result-card" hidden>
+          <div class="card-head">
+            <h2 class="card-title" id="lookup-result-title">Stream</h2>
+          </div>
+          <div id="lookup-key-values" class="lookup-key-values"></div>
+          <div id="lookup-overall"></div>
+          <details class="lookup-phase">
+            <summary>Total phase</summary>
+            <div id="lookup-phase-total"></div>
+          </details>
+          <details class="lookup-phase">
+            <summary>Vapour phase</summary>
+            <div id="lookup-phase-vapor"></div>
+          </details>
+          <details class="lookup-phase">
+            <summary>Liquid phase</summary>
+            <div id="lookup-phase-liquid"></div>
+          </details>
+        </div>
+      </section>
+
       <section class="view" id="view-compare">
         <div class="page-head">
           <h1 class="page-title">Compare runs</h1>

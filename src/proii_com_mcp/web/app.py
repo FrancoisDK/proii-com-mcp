@@ -60,6 +60,13 @@ class LookupRequest(BaseModel):
     object_name: str | None = None
     properties: list[str] | None = None
     timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    units: dict[str, str] | None = None
+
+
+class ConvertRequest(BaseModel):
+    value: float
+    from_unit: str
+    to_unit: str
 
 
 class CompareRequest(BaseModel):
@@ -316,11 +323,22 @@ def create_app() -> FastAPI:
                     "object_name": payload.object_name,
                     "properties": payload.properties,
                     "timeout_seconds": payload.timeout_seconds,
+                    "units": payload.units,
                 },
             )
         except Exception as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return JSONResponse(result)
+
+    @app.post("/api/convert")
+    async def convert(payload: ConvertRequest) -> dict[str, Any]:
+        from ..units import UnitError, convert
+
+        try:
+            value = convert(payload.value, payload.from_unit, payload.to_unit)
+        except UnitError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {"value": value, "from_unit": payload.from_unit, "to_unit": payload.to_unit}
 
     @app.post("/api/compare")
     async def compare(payload: CompareRequest) -> JSONResponse:

@@ -1082,6 +1082,110 @@ async function loadTools() {
   }
 }
 
+/* ---------------- stream lookup ---------------- */
+
+// Each checkbox turns on one conversion. The key is the unit a raw value is
+// in, and the value is the unit it is shown in.
+const LOOKUP_CONVERSIONS = [
+  ["unit-pressure", "kPa", "bar"],
+  ["unit-temperature", "K", "C"],
+  ["unit-mass", "kg/s", "t/d"],
+  ["unit-volume", "m3/s", "m3/h"],
+];
+
+function lookupUnits() {
+  const units = {};
+  for (const [id, from, to] of LOOKUP_CONVERSIONS) {
+    if ($(id).checked) units[from] = to;
+  }
+  return units;
+}
+
+function formatLookupNumber(value) {
+  if (value == null || Number.isNaN(Number(value))) return "—";
+  return Number(value).toPrecision(6).replace(/\.?0+$/, "");
+}
+
+function renderLookupRows(rows) {
+  if (!rows || !rows.length) return '<div class="empty">No values.</div>';
+  const body = rows
+    .map(
+      (row) => `<tr><td>${escapeHtml(row.label)}</td><td class="num">${formatLookupNumber(row.value)}</td><td>${escapeHtml(row.unit || "")}</td></tr>`
+    )
+    .join("");
+  return `<table class="table"><thead><tr><th>Property</th><th class="num">Value</th><th>Unit</th></tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function renderLookupComposition(rows) {
+  if (!rows || !rows.length) return "";
+  const body = rows
+    .map(
+      (row) => `<tr><td>${escapeHtml(row.component)}</td><td class="num">${formatLookupNumber(row.mole_fraction)}</td></tr>`
+    )
+    .join("");
+  return `<h3>Composition (mole fraction)</h3><table class="table"><thead><tr><th>Component</th><th class="num">Mole fraction</th></tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function renderLookup(result) {
+  const overall = {};
+  for (const row of result.overall) overall[row.property] = row;
+  const headline = [
+    ["Temperature", "Temperature"],
+    ["Pressure", "Pressure"],
+    ["Mass flow", "mass_rate"],
+    ["Volume flow (standard)", "std_volume_rate"],
+  ]
+    .map(([label, key]) => {
+      const row = overall[key];
+      if (!row) return "";
+      return `<div class="lookup-key"><span>${label}</span><strong>${formatLookupNumber(row.value)}</strong><span>${escapeHtml(row.unit || "")}</span></div>`;
+    })
+    .join("");
+  $("lookup-key-values").innerHTML = headline;
+  $("lookup-overall").innerHTML = renderLookupRows(result.overall);
+  for (const phase of ["total", "vapor", "liquid"]) {
+    const target = $(`lookup-phase-${phase}`);
+    const data = result.phases[phase];
+    target.innerHTML =
+      renderLookupRows(data.properties) + renderLookupComposition(data.composition);
+  }
+}
+
+async function runLookup() {
+  const pr1_path = $("lookup-case").value.trim();
+  const object_name = $("lookup-stream").value.trim();
+  if (!pr1_path || !object_name) {
+    toast("Choose a case and a stream.", "err");
+    return;
+  }
+  const button = $("btn-lookup-run");
+  button.disabled = true;
+  button.textContent = "Reading…";
+  try {
+    const result = await api("/api/lookup", {
+      method: "POST",
+      body: JSON.stringify({ pr1_path, action: "stream", object_name, units: lookupUnits() }),
+    });
+    $("lookup-result-card").hidden = false;
+    $("lookup-result-title").textContent = `Stream ${object_name} — ${result.case}`;
+    renderLookup(result.result);
+  } catch (error) {
+    toast(error.message, "err");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Read stream";
+  }
+}
+
+function wireLookup() {
+  $("btn-lookup-run").addEventListener("click", runLookup);
+  for (const field of ["lookup-case", "lookup-stream"]) {
+    $(field).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") runLookup();
+    });
+  }
+}
+
 /* ---------------- boot ---------------- */
 
 async function boot() {
@@ -1094,6 +1198,7 @@ async function boot() {
   $("btn-refresh-runs").addEventListener("click", loadRuns);
   $("btn-prune").addEventListener("click", pruneRuns);
   wireCompare();
+  wireLookup();
   $("btn-run-query").addEventListener("click", runQuery);
   wireTabs();
   wireDropzones();

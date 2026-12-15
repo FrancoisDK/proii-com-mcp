@@ -726,3 +726,68 @@ td.mono { font-family: var(--mono); font-size: 12px; }
 
 .object-chip.added { border-color: rgba(63,185,80,.4); color: #6fdc7f; }
 .object-chip.removed { border-color: rgba(248,81,73,.4); color: #ff7b72; }
+
+/* ---------------- stream lookup ---------------- */
+
+.lookup-units {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  margin: 1rem 0 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.lookup-units legend {
+  padding: 0 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.lookup-units label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.lookup-key-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.lookup-key {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.lookup-key span {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.lookup-key strong {
+  font-size: 1.25rem;
+}
+
+.lookup-phase {
+  margin-top: 1rem;
+}
+
+.lookup-phase summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 0.5rem 0;
+}
+
+.lookup-phase h3 {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.95rem;
+}
