@@ -141,6 +141,11 @@ def _register(mcp: FastMCP) -> None:
         - ``"objects"``: list the names of every object of ``class_name``.
         - ``"properties"``: read ``properties`` of ``object_name`` in
           ``class_name``. Omit ``properties`` to read every verified attribute.
+        - ``"stream"``: return everything about one stream in ``object_name``:
+          its overall values, the properties of the total, vapor and liquid
+          phases, and the composition of each phase broken down by component.
+          Use this for a complete stream result; use ``"properties"`` to read
+          only named values.
 
         Only attributes verified against a live PRO/II database are read, so a
         value is never guessed. ``properties`` may also name a derived
@@ -173,6 +178,12 @@ def _register(mcp: FastMCP) -> None:
         to keep or share it. ``tables`` is a list of ``{"title", "rows"}``;
         set ``"kind": "lookup"`` on a table whose rows came from
         ``get_object_properties`` so each value is shown with its unit.
+
+        For a complete stream result, call ``get_object_properties`` with
+        ``action: "stream"`` and pass its ``result`` to this tool as
+        ``{"title": ..., "kind": "stream", "stream": result}``. The report then
+        shows the overall values, each phase's properties and each phase's
+        composition as separate tables.
 
         Returns the file path and a ``url_path`` that opens the report when the
         web server is running. The file is self-contained, so it also opens

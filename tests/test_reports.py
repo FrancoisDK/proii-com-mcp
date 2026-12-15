@@ -177,3 +177,73 @@ def test_report_directory_can_be_overridden(tmp_path, monkeypatch):
 
     assert reports.reports_directory() == (tmp_path / "elsewhere").resolve()
     assert (tmp_path / "elsewhere").is_dir()
+
+
+def _stream_result() -> dict:
+    return {
+        "stream": "FEED",
+        "overall": [{"property": "Temperature", "label": "Temperature", "value": 300.0, "unit": "K"}],
+        "fractions": {"vapor": 0.75, "liquid": 0.25, "water": None, "solid": None},
+        "phases": {
+            "vapor": {
+                "properties": [{"property": "VapMoleRate", "label": "Mole flow rate", "value": 1.5, "unit": "kg-mol/s"}],
+                "composition": [
+                    {"component": "H2", "mole_fraction": 0.8, "molecular_weight": 2.0},
+                    {"component": "H2O", "mole_fraction": 0.2, "molecular_weight": 18.0},
+                ],
+                "composition_sum": 1.0,
+            },
+            "liquid": {"properties": [], "composition": [], "composition_sum": 0.0},
+        },
+        "component_count": 2,
+    }
+
+
+def test_stream_report_shows_a_section_per_phase():
+    document = reports.render_report(
+        "Feed", [{"title": "Feed", "kind": "stream", "stream": _stream_result()}]
+    )
+
+    assert "Vapor phase" in document
+    # A phase with no properties and no composition is left out.
+    assert "Liquid phase" not in document
+    assert "Phase fractions (mole basis): vapor 0.75, liquid 0.25" in document
+
+
+def test_stream_report_lists_components_with_their_fractions():
+    document = reports.render_report(
+        "Feed", [{"title": "Feed", "kind": "stream", "stream": _stream_result()}]
+    )
+
+    text = _strip(document)
+    assert "H2" in text and "H2O" in text
+    assert "Sum of fractions: 1" in document
+
+
+def test_stream_report_rejects_a_result_without_a_stream():
+    with pytest.raises(reports.ReportError, match="under 'stream'"):
+        reports.render_report("Feed", [{"title": "Feed", "kind": "stream"}])
+
+
+def test_stream_report_shows_the_title_as_a_heading_only_once():
+    """The stream name used to be printed as a second heading under the title."""
+    document = reports.render_report(
+        "Feed", [{"title": "Feed", "kind": "stream", "stream": _stream_result()}]
+    )
+
+    assert document.count("<h2>Feed</h2>") == 1
+
+
+def test_report_labels_a_gauge_display_value():
+    rows = [
+        {"property": "Pressure", "label": "Pressure", "value": 4301.3, "unit": "kPa",
+         "display_value": 42.0, "display_is_gauge": True},
+        {"property": "Temperature", "label": "Temperature", "value": 329.8, "unit": "K",
+         "display_value": 56.6, "display_is_gauge": False},
+    ]
+
+    document = reports.render_report("T", [{"title": "T", "rows": rows, "kind": "lookup"}])
+
+    assert "42</span>" in document or ">42<" in document
+    assert "gauge</span>" in document
+    assert "case units</span>" in document

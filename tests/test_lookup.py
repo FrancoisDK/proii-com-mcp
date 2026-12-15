@@ -12,9 +12,17 @@ from proii_com_mcp import catalog, lookup
 class _FakeDatabase:
     """Implements the few COM calls the lookup makes, with fixed values."""
 
-    def __init__(self, objects: dict[str, list[str]], values: dict[tuple[str, str, str], object]):
+    def __init__(
+        self,
+        objects: dict[str, list[str]],
+        values: dict[tuple[str, str, str], object],
+        arrays: dict | None = None,
+        components: dict | None = None,
+    ):
         self._objects = objects
         self._values = values
+        self._arrays = arrays or {}
+        self._components = components or {}
 
     def GetObjectCount(self, class_name: str) -> int:
         return len(self._objects.get(class_name, []))
@@ -23,8 +31,10 @@ class _FakeDatabase:
         return self._objects[class_name][index]
 
     def ActivateObject(self, class_name: str, object_name: str):
+        if class_name == "CompCalc":
+            return _FakeObject(self._values, class_name, object_name, components=self._components)
         if object_name in self._objects.get(class_name, []):
-            return _FakeObject(self._values, class_name, object_name)
+            return _FakeObject(self._values, class_name, object_name, arrays=self._arrays)
         return None
 
     def ConvertValue(self, value, unit_code, source, target):
@@ -36,12 +46,19 @@ class _FakeDatabase:
 
 
 class _FakeObject:
-    def __init__(self, values, class_name, object_name):
+    def __init__(self, values, class_name, object_name, arrays=None, components=None):
         self._values = values
         self._class = class_name
         self._name = object_name
+        self._arrays = arrays or {}
+        self._components = components or {}
 
-    def GetAttribute(self, attribute: str):
+    def GetAttribute(self, attribute: str, index=None):
+        # Like the real server, an index of -1 returns a whole array.
+        if self._class == "CompCalc":
+            return self._components.get(attribute, ()) if index == -1 else None
+        if index == -1:
+            return self._arrays.get((self._class, self._name, attribute), ())
         return self._values.get((self._class, self._name, attribute))
 
 
@@ -175,3 +192,114 @@ def test_the_stream_mass_rate_is_not_in_the_catalog():
     """PRO/II returns None for it, so it must be derived rather than read."""
     assert catalog.lookup("Stream", "TotalMassRate") is None
     assert "mass_rate" in lookup.DERIVED
+
+
+def _stream_database() -> _FakeDatabase:
+    values = {
+        ("Stream", "FEED", "Temperature"): 300.0,
+        ("Stream", "FEED", "Pressure"): 1000.0,
+        ("Stream", "FEED", "TotalMolarRate"): 2.0,
+        ("Stream", "FEED", "InertWeightRate"): 0.0,
+        ("Stream", "FEED", "VaporFraction"): 0.75,
+        ("Stream", "FEED", "LiquidFraction"): 0.25,
+        ("SrBulkProp", "FEED", "BulkMwOfPhase"): 20.0,
+        ("SrBulkProp", "FEED", "VapMoleRate"): 1.5,
+        ("SrBulkProp", "FEED", "VapMwOfPhase"): 18.0,
+        ("SrBulkProp", "FEED", "LiqMoleRate"): 0.5,
+    }
+    arrays = {
+        ("Stream", "FEED", "TotalComposition"): (0.6, 0.4, 0.0),
+        ("Stream", "FEED", "VaporComposition"): (0.8, 0.2, 0.0),
+        ("Stream", "FEED", "LiquidComposition"): (0.2, 0.8, 0.0),
+    }
+    components = {"ComponentId": ("H2", "H2O", "N2"), "MolWeight": (2.0, 18.0, 28.0)}
+    return _FakeDatabase({"Stream": ["FEED"], "SrBulkProp": ["FEED"]}, values, arrays, components)
+
+
+def test_stream_returns_overall_values_and_phase_fractions():
+    result = lookup.read_stream(_stream_database(), "FEED")
+
+    assert result["stream"] == "FEED"
+    assert result["fractions"] == {"vapor": 0.75, "liquid": 0.25, "water": None, "solid": None}
+    assert {row["property"] for row in result["overall"]} >= {"Temperature", "Pressure", "mass_rate"}
+
+
+def test_stream_overall_table_holds_no_composition_arrays():
+    """Read as a single value an array returns its first element, which is
+    not a property; the composition belongs in the per-phase tables."""
+    result = lookup.read_stream(_stream_database(), "FEED")
+
+    names = {row["property"] for row in result["overall"]}
+    assert not names & {"TotalComposition", "VaporComposition", "LiquidComposition", "SolidComposition"}
+
+
+def test_stream_composition_is_broken_down_by_component():
+    result = lookup.read_stream(_stream_database(), "FEED")
+
+    vapor = result["phases"]["vapor"]["composition"]
+    assert [row["component"] for row in vapor] == ["H2", "H2O"]
+    assert vapor[0]["mole_fraction"] == 0.8
+    assert vapor[0]["molecular_weight"] == 2.0
+    # A component with no presence in the phase is left out.
+    assert "N2" not in {row["component"] for row in vapor}
+
+
+def test_stream_reports_the_composition_sum():
+    result = lookup.read_stream(_stream_database(), "FEED")
+
+    assert result["phases"]["vapor"]["composition_sum"] == pytest.approx(1.0)
+    assert result["phases"]["liquid"]["composition_sum"] == pytest.approx(1.0)
+
+
+def test_stream_phase_properties_are_split_by_phase():
+    result = lookup.read_stream(_stream_database(), "FEED")
+
+    vapor_names = {row["property"] for row in result["phases"]["vapor"]["properties"]}
+    liquid_names = {row["property"] for row in result["phases"]["liquid"]["properties"]}
+    assert "VapMoleRate" in vapor_names and "VapMoleRate" not in liquid_names
+    assert "LiqMoleRate" in liquid_names and "LiqMoleRate" not in vapor_names
+
+
+def test_stream_phase_properties_put_flow_rate_first():
+    result = lookup.read_stream(_stream_database(), "FEED")
+
+    assert result["phases"]["vapor"]["properties"][0]["property"] == "VapMoleRate"
+
+
+def test_stream_leaves_out_a_property_with_no_value():
+    """An all-vapour stream has no liquid molecular weight; it is not reported as zero."""
+    database = _stream_database()
+    database._values.pop(("SrBulkProp", "FEED", "LiqMoleRate"))
+
+    result = lookup.read_stream(database, "FEED")
+
+    assert result["phases"]["liquid"]["properties"] == []
+
+
+def test_stream_needs_a_component_list():
+    class _NoComponents(_FakeDatabase):
+        def ActivateObject(self, class_name, object_name):
+            return None if class_name == "CompCalc" else super().ActivateObject(class_name, object_name)
+
+    database = _stream_database()
+    database._components = {}
+
+    class _NoComponents(_FakeDatabase):
+        def ActivateObject(self, class_name, object_name):
+            return None if class_name == "CompCalc" else super().ActivateObject(class_name, object_name)
+
+    with pytest.raises(lookup.LookupError, match="component list"):
+        lookup.read_stream(_NoComponents(database._objects, database._values, database._arrays), "FEED")
+
+
+def test_a_gauge_display_value_is_flagged():
+    """A pressure converts on a gauge basis, so the reader must be told."""
+    row = lookup.read_properties(_database(), "Stream", "FEED", ["Pressure"])[0]
+
+    assert row["display_is_gauge"] is True
+
+
+def test_a_non_gauge_display_value_is_not_flagged():
+    row = lookup.read_properties(_database(), "Stream", "FEED", ["Temperature"])[0]
+
+    assert row["display_is_gauge"] is False

@@ -94,6 +94,155 @@ SI_UNITS: dict[str, str] = {
 #: Unit codes PRO/II can convert to the case's own display units.
 _CONVERTIBLE = set(catalog.UNIT_CODES)
 
+#: Composition arrays on the Stream class, one per phase.
+_COMPOSITION_ATTRIBUTES = {
+    "total": "TotalComposition",
+    "vapor": "VaporComposition",
+    "liquid": "LiquidComposition",
+}
+
+#: Every composition array, including phases that are not broken down in the
+#: report. Read as a single value each returns its first element, which looks
+#: like a property but is not one, so none of them belong in the overall table.
+_ALL_COMPOSITION_ATTRIBUTES = frozenset({*_COMPOSITION_ATTRIBUTES.values(), "SolidComposition"})
+
+#: Prefixes that mark an SrBulkProp attribute as belonging to one phase.
+_PHASE_PREFIXES = {"total": "Bulk", "vapor": "Vap", "liquid": "Liq"}
+
+#: Attributes that hold the phase fraction and flow rate, shown first.
+_PHASE_SUMMARY = {
+    "total": ("BulkMwOfPhase", "BulkDensityAct"),
+    "vapor": ("VapMoleRate", "VapMwOfPhase", "VapDensityAct"),
+    "liquid": ("LiqMoleRate", "LiqMwOfPhase", "LiqDensityAct"),
+}
+
+
+def _component_table(database: Any) -> list[dict[str, Any]]:
+    """Return every component in the case with its name and molecular weight.
+
+    The component list lives on the ``CompCalc`` object, not on the stream.
+    """
+    obj = database.ActivateObject("CompCalc", "CompCalc")
+    if obj is None:
+        raise LookupError("PRO/II could not open the component list for this case.")
+    try:
+        names = obj.GetAttribute("ComponentId", -1)
+        weights = obj.GetAttribute("MolWeight", -1)
+    finally:
+        obj = None
+    weights = list(weights) if weights is not None else []
+    return [
+        {
+            "component": str(name),
+            "molecular_weight": weights[index] if index < len(weights) else None,
+        }
+        for index, name in enumerate(names)
+    ]
+
+
+def _composition_rows(
+    database: Any, object_name: str, phase: str, components: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return the per-component mole fractions of one phase.
+
+    A component with no presence in the phase is left out, so a stream with
+    98 components and 3 present does not produce 95 rows of zeros.
+    """
+    attribute = _COMPOSITION_ATTRIBUTES[phase]
+    obj = database.ActivateObject("Stream", object_name)
+    if obj is None:
+        raise LookupError(f"PRO/II could not open Stream '{object_name}'.")
+    try:
+        values = obj.GetAttribute(attribute, -1)
+    finally:
+        obj = None
+    if values is None:
+        return []
+    rows = []
+    for index, fraction in enumerate(values):
+        if index >= len(components) or not fraction:
+            continue
+        rows.append(
+            {
+                "component": components[index]["component"],
+                "mole_fraction": fraction,
+                "molecular_weight": components[index]["molecular_weight"],
+            }
+        )
+    return rows
+
+
+def _phase_properties(
+    database: Any, object_name: str, phase: str
+) -> list[dict[str, Any]]:
+    """Return the verified SrBulkProp attributes that belong to one phase."""
+    prefix = _PHASE_PREFIXES[phase]
+    rows: list[dict[str, Any]] = []
+    for entry in catalog.attributes_for("SrBulkProp"):
+        if not entry["attribute"].startswith(prefix):
+            continue
+        value = _read(database, "SrBulkProp", object_name, entry["attribute"])
+        if _is_blank(value):
+            continue
+        unit_code = entry["unit_code"]
+        rows.append(
+            _row(
+                entry["attribute"],
+                entry["label"],
+                value,
+                unit_code,
+                _display_value(database, value, unit_code),
+                derived=False,
+            )
+        )
+    # Put the flow rate, molecular weight and density first; a reader wants
+    # those before the more specialised properties.
+    lead = _PHASE_SUMMARY[phase]
+    rows.sort(key=lambda row: (lead.index(row["property"]) if row["property"] in lead else len(lead), row["property"]))
+    return rows
+
+
+def read_stream(database: Any, object_name: str) -> dict[str, Any]:
+    """Return everything the verified catalog holds about one stream.
+
+    The result is grouped so a report can show it as separate tables: the
+    overall stream values, the properties of each phase, and the composition
+    of each phase broken down by component.
+    """
+    # Read every scalar attribute plus the derived properties such as
+    # mass_rate. The composition attributes are arrays and are reported in
+    # the per-phase tables instead.
+    scalar_properties = [
+        entry["attribute"]
+        for entry in catalog.attributes_for("Stream")
+        if entry["attribute"] not in _ALL_COMPOSITION_ATTRIBUTES
+    ]
+    scalar_properties += [name for name in DERIVED if DERIVED[name]["class"] == "Stream"]
+    overall = read_properties(database, "Stream", object_name, scalar_properties)
+    components = _component_table(database)
+    fractions = {row["property"]: row["value"] for row in overall}
+
+    phases: dict[str, Any] = {}
+    for phase in ("total", "vapor", "liquid"):
+        composition = _composition_rows(database, object_name, phase, components)
+        phases[phase] = {
+            "properties": _phase_properties(database, object_name, phase),
+            "composition": composition,
+            "composition_sum": sum(row["mole_fraction"] for row in composition),
+        }
+    return {
+        "stream": object_name,
+        "overall": overall,
+        "fractions": {
+            "vapor": fractions.get("VaporFraction"),
+            "liquid": fractions.get("LiquidFraction"),
+            "water": fractions.get("WaterFraction"),
+            "solid": fractions.get("SolidFraction"),
+        },
+        "phases": phases,
+        "component_count": len(components),
+    }
+
 
 class LookupError(RuntimeError):
     """Raised when a lookup cannot be completed."""
@@ -105,6 +254,13 @@ def _is_blank(value: Any) -> bool:
     if isinstance(value, float) and math.isnan(value):
         return True
     return isinstance(value, str) and not value.strip()
+
+
+#: Unit classes whose display value is a gauge rather than an absolute
+#: quantity. PRO/II applies an offset for these, so the converted number is
+#: relative to a reference point (atmospheric pressure for pressure) and is
+#: not comparable with the SI value without knowing that reference.
+_GAUGE_UNIT_CODES = {"PRES", "PDIF"}
 
 
 def _display_value(database: Any, value: Any, unit_code: str) -> Any:
@@ -120,6 +276,11 @@ def _display_value(database: Any, value: Any, unit_code: str) -> Any:
         return database.ConvertValue(value, unit_code, "internal", "output")
     except Exception:  # noqa: BLE001 - report the raw value only
         return None
+
+
+def _display_is_gauge(unit_code: str) -> bool:
+    """Return whether a display value is on a gauge basis for this unit class."""
+    return unit_code in _GAUGE_UNIT_CODES
 
 
 def _row(
@@ -142,6 +303,9 @@ def _row(
         # expose the name of that unit, so only the unit class is reported.
         "display_value": display,
         "display_unit_code": unit_code if display is not None else "",
+        # True when the display value is relative to a reference point, such
+        # as a gauge pressure, rather than an absolute quantity.
+        "display_is_gauge": display is not None and _display_is_gauge(unit_code),
         "derived": derived,
         "formula": formula,
     }
@@ -300,6 +464,8 @@ def _worker_main(request: dict[str, Any], result_queue: Any) -> None:
             result = list_classes(database)
         elif action == "objects":
             result = list_objects(database, request["class_name"])
+        elif action == "stream":
+            result = read_stream(database, request["object_name"])
         else:
             result = read_properties(
                 database,

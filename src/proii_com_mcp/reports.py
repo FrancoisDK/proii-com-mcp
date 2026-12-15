@@ -207,11 +207,16 @@ def _render_lookup_table(rows: list[dict[str, Any]]) -> str:
         else:
             # PRO/II does not name the unit it converted to, so the value is
             # labelled with the unit class rather than an unexplained code.
-            display_cell = (
-                f"{_number_cell(display)}"
-                '<span class="unit" title="In the display units of this case">'
-                "case units</span>"
+            # A gauge value is relative to a reference point, so it is
+            # labelled as such; otherwise a reader would compare it directly
+            # with the absolute SI value.
+            basis = "gauge" if row.get("display_is_gauge") else "case units"
+            title = (
+                "Relative to the case's reference point, not an absolute value"
+                if row.get("display_is_gauge")
+                else "In the display units of this case"
             )
+            display_cell = f'{_number_cell(display)}<span class="unit" title="{title}">{basis}</span>'
         body.append(
             f"<tr><td>{label}</td>"
             f'<td class="num">{value}</td><td>{unit}</td>'
@@ -225,6 +230,60 @@ def _render_lookup_table(rows: list[dict[str, Any]]) -> str:
     )
 
 
+def _render_stream(stream: dict[str, Any]) -> str:
+    """Render the result of the ``stream`` lookup action as several tables.
+
+    The result is grouped by phase, so it is shown as one property table per
+    phase followed by that phase's composition, rather than as one wide table.
+    """
+    name = html.escape(_text(stream.get("stream")))
+    fractions = stream.get("fractions") or {}
+    fraction_text = ", ".join(
+        f"{html.escape(phase)} {_format_number(value)}"
+        for phase, value in fractions.items()
+        if value is not None
+    )
+    parts = [
+        '<section>',
+        f'<p class="note">Stream {name}. Phase fractions (mole basis): {fraction_text}</p>',
+        _render_lookup_table(stream.get("overall") or []),
+        "</section>",
+    ]
+    titles = {"total": "Total", "vapor": "Vapor", "liquid": "Liquid"}
+    for phase, group in (stream.get("phases") or {}).items():
+        title = titles.get(phase, phase)
+        properties = group.get("properties") or []
+        composition = group.get("composition") or []
+        if not properties and not composition:
+            continue
+        parts.append(f"<section><h2>{title} phase</h2>")
+        if properties:
+            parts.append('<p class="note">Properties</p>')
+            parts.append(_render_lookup_table(properties))
+        if composition:
+            total = group.get("composition_sum")
+            note = (
+                f"Composition by component, mole basis. Sum of fractions: {_format_number(total)}."
+                if total is not None
+                else "Composition by component, mole basis."
+            )
+            parts.append(f'<p class="note">{note}</p>')
+            parts.append(
+                _render_table(
+                    [
+                        {
+                            "component": row.get("component"),
+                            "mole_fraction": row.get("mole_fraction"),
+                            "molecular_weight": row.get("molecular_weight"),
+                        }
+                        for row in composition
+                    ]
+                )
+            )
+        parts.append("</section>")
+    return "".join(parts)
+
+
 def _render_section(table: dict[str, Any]) -> str:
     title = html.escape(_text(table.get("title") or "Results"))
     note = table.get("note")
@@ -233,6 +292,8 @@ def _render_section(table: dict[str, Any]) -> str:
     kind = table.get("kind")
     if kind == "lookup":
         content = _render_lookup_table(rows)
+    elif kind == "stream":
+        content = _render_stream(table.get("stream") or {})
     else:
         content = _render_table(rows)
     return f"<section><h2>{title}</h2>{note_html}{content}</section>"
@@ -255,6 +316,10 @@ def render_report(
     for table in tables:
         if not isinstance(table, dict) or not table.get("title"):
             raise ReportError("Each table needs a title.")
+        if table.get("kind") == "stream":
+            if not isinstance(table.get("stream"), dict):
+                raise ReportError(f"Table '{table.get('title')}' needs a stream result under 'stream'.")
+            continue
         if not isinstance(table.get("rows", []), list):
             raise ReportError(f"Table '{table.get('title')}' has rows that are not a list.")
 
