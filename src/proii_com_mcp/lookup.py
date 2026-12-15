@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import catalog
+from . import catalog, units
 from .files import copy_simulation_triplet, remove_directory_with_retry
 
 #: How long a lookup may take before the worker is terminated.
@@ -40,6 +40,25 @@ DERIVED: dict[str, dict[str, Any]] = {
         ),
         "compute": lambda molar, mw, inert: molar * mw + inert,
         "formula": "TotalMolarRate * BulkMwOfPhase + InertWeightRate",
+    },
+    # PRO/II exposes no volumetric flow for a stream. The supplied stream.py
+    # derives it as mass rate divided by standard density, which gives m3/s.
+    "std_volume_rate": {
+        "class": "Stream",
+        "label": "Standard volumetric flow rate",
+        "unit_code": "LVRA",
+        "reads": (
+            ("Stream", "TotalMolarRate"),
+            ("SrBulkProp", "BulkMwOfPhase"),
+            ("Stream", "InertWeightRate"),
+            ("SrBulkProp", "BulkDensityStd"),
+        ),
+        # A zero density means the rate is undefined, so it is reported as
+        # unavailable rather than as zero.
+        "compute": lambda molar, mw, inert, density: (
+            (molar * mw + inert) / density if density else None
+        ),
+        "formula": "(TotalMolarRate * BulkMwOfPhase + InertWeightRate) / BulkDensityStd",
     },
 }
 
@@ -202,7 +221,9 @@ def _phase_properties(
     return rows
 
 
-def read_stream(database: Any, object_name: str) -> dict[str, Any]:
+def read_stream(
+    database: Any, object_name: str, unit_map: dict[str, str] | None = None
+) -> dict[str, Any]:
     """Return everything the verified catalog holds about one stream.
 
     The result is grouped so a report can show it as separate tables: the
@@ -218,15 +239,18 @@ def read_stream(database: Any, object_name: str) -> dict[str, Any]:
         if entry["attribute"] not in _ALL_COMPOSITION_ATTRIBUTES
     ]
     scalar_properties += [name for name in DERIVED if DERIVED[name]["class"] == "Stream"]
-    overall = read_properties(database, "Stream", object_name, scalar_properties)
+    overall = read_properties(database, "Stream", object_name, scalar_properties, unit_map)
     components = _component_table(database)
     fractions = {row["property"]: row["value"] for row in overall}
 
     phases: dict[str, Any] = {}
     for phase in ("total", "vapor", "liquid"):
         composition = _composition_rows(database, object_name, phase, components)
+        properties = _phase_properties(database, object_name, phase)
+        if unit_map:
+            properties, _errors = units.convert_many(properties, unit_map)
         phases[phase] = {
-            "properties": _phase_properties(database, object_name, phase),
+            "properties": properties,
             "composition": composition,
             "composition_sum": sum(row["mole_fraction"] for row in composition),
         }
@@ -364,6 +388,7 @@ def read_properties(
     class_name: str,
     object_name: str,
     properties: list[str] | None = None,
+    unit_map: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Read verified properties of one object.
 
@@ -396,6 +421,9 @@ def read_properties(
                 missing.append(name)
                 continue
             raw = spec["compute"](*values)
+            if _is_blank(raw):
+                missing.append(name)
+                continue
             unit_code = spec["unit_code"]
             rows.append(
                 _row(
@@ -437,6 +465,12 @@ def read_properties(
         )
     for row in rows:
         row["unavailable"] = missing
+    if unit_map:
+        # A conversion error is reported rather than raised, so one
+        # impossible unit does not lose the rest of the result.
+        rows, errors = units.convert_many(rows, unit_map)
+        for row in rows:
+            row["unit_errors"] = errors
     return rows
 
 
@@ -465,13 +499,14 @@ def _worker_main(request: dict[str, Any], result_queue: Any) -> None:
         elif action == "objects":
             result = list_objects(database, request["class_name"])
         elif action == "stream":
-            result = read_stream(database, request["object_name"])
+            result = read_stream(database, request["object_name"], request.get("units"))
         else:
             result = read_properties(
                 database,
                 request["class_name"],
                 request["object_name"],
                 request.get("properties"),
+                request.get("units"),
             )
         result_queue.put({"ok": True, "result": result})
     except Exception as error:  # noqa: BLE001 - reported to the caller as data
@@ -492,6 +527,7 @@ def run_lookup(
     object_name: str | None = None,
     properties: list[str] | None = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    unit_map: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run one lookup in a worker process and return its result.
 
@@ -513,6 +549,7 @@ def run_lookup(
             "class_name": class_name,
             "object_name": object_name,
             "properties": properties,
+            "units": unit_map,
         }
         worker = context.Process(target=_worker_main, args=(request, result_queue))
         worker.start()

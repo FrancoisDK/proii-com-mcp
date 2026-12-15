@@ -303,3 +303,75 @@ def test_a_non_gauge_display_value_is_not_flagged():
     row = lookup.read_properties(_database(), "Stream", "FEED", ["Temperature"])[0]
 
     assert row["display_is_gauge"] is False
+
+
+def test_a_units_map_converts_matching_rows():
+    """Any unit can be requested, so a new unit needs no code change."""
+    rows = lookup.read_properties(
+        _database(), "Stream", "FEED", ["Temperature", "Pressure"],
+        unit_map={"K": "C", "kPa": "bar"},
+    )
+
+    by_name = {row["property"]: row for row in rows}
+    assert by_name["Temperature"]["value"] == pytest.approx(76.85)
+    assert by_name["Temperature"]["unit"] == "C"
+    assert by_name["Pressure"]["value"] == pytest.approx(50.0)
+    assert by_name["Pressure"]["unit"] == "bar"
+
+
+def test_mass_rate_can_be_shown_in_tonnes_per_day():
+    row = lookup.read_properties(
+        _database(), "Stream", "FEED", ["mass_rate"], unit_map={"kg/s": "t/d"}
+    )[0]
+
+    # The stand-in gives a mass rate of 36 kg/s, which is 3110.4 t/d.
+    assert row["value"] == pytest.approx(36.0 * 86.4)
+    assert row["unit"] == "t/d"
+
+
+def test_an_impossible_conversion_is_reported_not_raised():
+    rows = lookup.read_properties(
+        _database(), "Stream", "FEED", ["Temperature"], unit_map={"K": "kg/s"}
+    )
+
+    # The row keeps its original unit and the error is attached to it.
+    assert rows[0]["unit"] == "K"
+    assert rows[0]["value"] == 350.0
+    assert len(rows[0]["unit_errors"]) == 1
+
+
+def test_a_units_map_applies_to_every_phase_of_a_stream():
+    result = lookup.read_stream(_stream_database(), "FEED", unit_map={"kg-mol/s": "kmol/h"})
+
+    vapor = {row["property"]: row for row in result["phases"]["vapor"]["properties"]}
+    assert vapor["VapMoleRate"]["unit"] == "kmol/h"
+    assert vapor["VapMoleRate"]["value"] == pytest.approx(1.5 * 3600)
+
+
+def test_standard_volume_rate_is_derived_from_mass_rate_and_density():
+    """PRO/II exposes no stream volume rate, so it is mass rate over density."""
+    database = _database({("SrBulkProp", "FEED", "BulkDensityStd"): 720.0})
+
+    row = lookup.read_properties(database, "Stream", "FEED", ["std_volume_rate"])[0]
+
+    # 36 kg/s at 720 kg/m3 is 0.05 m3/s.
+    assert row["value"] == pytest.approx(0.05)
+    assert row["unit"] == "m3/s"
+
+
+def test_standard_volume_rate_is_unavailable_without_a_density():
+    database = _database({("SrBulkProp", "FEED", "BulkDensityStd"): 0.0})
+
+    with pytest.raises(lookup.LookupError, match="std_volume_rate"):
+        lookup.read_properties(database, "Stream", "FEED", ["std_volume_rate"])
+
+
+def test_standard_volume_rate_can_be_shown_in_cubic_metres_per_hour():
+    database = _database({("SrBulkProp", "FEED", "BulkDensityStd"): 720.0})
+
+    row = lookup.read_properties(
+        database, "Stream", "FEED", ["std_volume_rate"], unit_map={"m3/s": "m3/h"}
+    )[0]
+
+    assert row["value"] == pytest.approx(180.0)
+    assert row["unit"] == "m3/h"

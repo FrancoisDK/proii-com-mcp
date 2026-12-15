@@ -28,6 +28,8 @@ from .manuals import (
     search_manual_sections,
 )
 from .reports import write_report
+from .units import convert, units_in
+from .units import families as unit_families
 
 
 def build_server() -> FastMCP:
@@ -131,6 +133,7 @@ def _register(mcp: FastMCP) -> None:
         object_name: str | None = None,
         properties: list[str] | None = None,
         timeout_seconds: float = 60.0,
+        units: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Read simulation data live from PRO/II through COM.
 
@@ -156,6 +159,11 @@ def _register(mcp: FastMCP) -> None:
         per second), which is the basis of raw database values, and
         ``display_value`` in the units this case shows in PRO/II. PRO/II does
         not report the name of that display unit, so rely on the SI value.
+
+        Pass ``units`` to show values in other units. It maps the unit a value
+        is in to the unit it should become, for example
+        ``{"kg/s": "t/d", "m3/s": "m3/h", "K": "C"}``. Every matching value is
+        converted. Call ``list_units`` to see every unit and family available.
         """
         return run_lookup(
             pr1_path,
@@ -164,7 +172,32 @@ def _register(mcp: FastMCP) -> None:
             object_name=object_name,
             properties=properties,
             timeout_seconds=timeout_seconds,
+            unit_map=units,
         )
+
+    @mcp.tool()
+    def list_units(family: str | None = None) -> dict[str, Any]:
+        """List the units the server can convert between.
+
+        With no argument, return every unit family and its units. Pass a
+        ``family`` such as ``"mass_rate"`` to return only that family's units.
+        Use ``convert_value`` to convert a number between two units of one
+        family.
+        """
+        if family is None:
+            return {"families": {name: units_in(name) for name in unit_families()}}
+        return {"family": family, "units": units_in(family)}
+
+    @mcp.tool()
+    def convert_value(value: float, from_unit: str, to_unit: str) -> dict[str, Any]:
+        """Convert a number between two units of the same quantity.
+
+        Both units must measure the same thing; call ``list_units`` to see
+        which units belong together. Returns the converted value and both
+        units, so the result can be shown without looking them up again.
+        """
+        converted = convert(value, from_unit, to_unit)
+        return {"value": converted, "from_unit": from_unit, "to_unit": to_unit}
 
     @mcp.tool()
     def build_report(

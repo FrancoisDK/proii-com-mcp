@@ -82,7 +82,7 @@ def test_lookup_table_shows_units_and_marks_derived_values():
     assert "kg/s" in document
     assert "K" in document
     assert 'class="tag derived"' in document
-    assert "Value (SI)" in document
+    assert ">Value</th>" in document
     assert "Case display value" in document
 
 

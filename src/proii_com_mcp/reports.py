@@ -256,9 +256,11 @@ def _render_lookup_table(rows: list[dict[str, Any]]) -> str:
             f'<td class="num">{value}</td><td>{unit}</td>'
             f'<td class="num">{display_cell}</td></tr>'
         )
+    # The heading must not claim SI: values may have been converted to
+    # another unit, and the unit column says which.
     return (
         "<table><thead><tr>"
-        '<th scope="col">Property</th><th scope="col" class="num">Value (SI)</th>'
+        '<th scope="col">Property</th><th scope="col" class="num">Value</th>'
         '<th scope="col">Unit</th><th scope="col" class="num">Case display value</th>'
         f"</tr></thead><tbody>{''.join(body)}</tbody></table>"
     )
@@ -516,8 +518,8 @@ def render_report(
         f"<header><h1>{html.escape(title)}</h1>"
         f'<p class="meta"><span>Generated {stamp}</span>{source_html}</p></header>'
         f"{body}"
-        '<footer>Values are shown exactly as read from PRO/II. '
-        "Raw values are SI; the case display value is what PRO/II shows for that case."
+        '<footer>Values are shown exactly as read from PRO/II, in the unit shown. '
+        "The case display value is what PRO/II shows for that case."
         "</footer>"
         "</main></body></html>"
     )
