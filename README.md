@@ -402,8 +402,10 @@ pre-commit install --hook-type post-commit
 ```
 
 The `post-commit` hook restarts a running server when a package file is
-committed, so it never keeps serving old code. Run every hook on every file
-without committing with `pre-commit run --all-files`.
+committed, so it never keeps serving old code. Each hook names the stage it
+runs at, because a hook with no stage runs at every stage and so would run
+twice. Run every hook on every file without committing with
+`pre-commit run --all-files`.
 
 The hooks run the interpreter named by `PROII_PYTHON`, or the project's
 `.venv`. Set `PROII_PYTHON` if your development environment is elsewhere.

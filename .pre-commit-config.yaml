@@ -15,6 +15,7 @@ repos:
         entry: python scripts/pyhook.py -m ruff check
         language: system
         files: ^(src|tests|scripts)/.*\.py$
+        stages: [pre-commit]
 
       # The unit table is hand-typed, so every factor is compared against
       # pint. A test that expected a value computed from a wrong factor once
@@ -25,6 +26,7 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/proii_com_mcp/units\.py|tests/test_units(_pint)?\.py)$
+        stages: [pre-commit]
 
       # catalog.py is generated from a live PRO/II case and that source is not
       # committed, so the hook checks the properties the generator guarantees.
@@ -34,6 +36,7 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/proii_com_mcp/catalog\.py|tests/test_catalog\.py)$
+        stages: [pre-commit]
 
       - id: tests
         name: tests
@@ -41,6 +44,7 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src|tests)/.*\.py$
+        stages: [pre-commit]
 
   # A running server keeps the code it started with, so it serves old unit
   # factors and old tools after the package changes. This restarts it when a
