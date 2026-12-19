@@ -15,6 +15,7 @@ from . import units
 from .compare import compare_runs
 from .database import default_database_path
 from .lookup import run_lookup
+from .lumping import lump_stream_from_db
 from .reports import write_report
 
 
@@ -107,6 +108,61 @@ def cmd_compare(args: argparse.Namespace) -> dict[str, Any]:
             ],
         )
     return result
+
+
+def _parse_lump_specs(specs: list[str]) -> list[dict[str, Any]]:
+    """Turn ``["naphtha:30-120", "kerosene:120-200"]`` into lump dicts.
+
+    Each spec is ``name:lower-upper`` where the bounds are an NBP range in
+    degrees Celsius. Prefix the bounds with ``c`` for a carbon-number range,
+    e.g. ``"light:c5-c8"``.
+    """
+    lumps: list[dict[str, Any]] = []
+    for spec in specs:
+        name, separator, bounds = spec.partition(":")
+        if not separator or not name.strip() or not bounds.strip():
+            raise CliError(
+                f"--lump expects NAME:LOWER-UPPER, got {spec!r}. "
+                "Example: naphtha:30-120 or light:c5-c8"
+            )
+        lower, dash, upper = bounds.partition("-")
+        if not dash or not lower.strip() or not upper.strip():
+            raise CliError(
+                f"--lump bounds must be LOWER-UPPER, got {bounds!r} in {spec!r}"
+            )
+        try:
+            if lower.strip().lower().startswith("c") and upper.strip().lower().startswith("c"):
+                lumps.append(
+                    {
+                        "name": name.strip(),
+                        "carbon": [float(lower.strip()[1:]), float(upper.strip()[1:])],
+                    }
+                )
+            else:
+                lumps.append(
+                    {
+                        "name": name.strip(),
+                        "nbp_c": [float(lower.strip()), float(upper.strip())],
+                    }
+                )
+        except ValueError as error:
+            raise CliError(f"Could not parse bounds in {spec!r}: {error}") from error
+    return lumps
+
+
+def cmd_lump(args: argparse.Namespace) -> dict[str, Any]:
+    """Aggregate a stream's composition into named cuts."""
+    lumps = _parse_lump_specs(args.lump) if args.lump else None
+    return lump_stream_from_db(
+        args.run_id,
+        args.stream,
+        lumps,
+        preset=args.preset,
+        selection=args.selection,
+        phases=tuple(args.phase) if args.phase else None,
+        bases=tuple(args.basis) if args.basis else None,
+        database_path=args.database or default_database_path(),
+    )
 
 
 def cmd_units(args: argparse.Namespace) -> dict[str, Any]:
@@ -212,6 +268,44 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--database", help="path to the SQLite database")
     compare.add_argument("--report", action="store_true", help="write an HTML report")
     compare.set_defaults(func=cmd_compare)
+
+    lump = sub.add_parser(
+        "lump",
+        help="aggregate a stream's composition into named cuts by NBP or carbon number",
+    )
+    lump.add_argument("run_id", help="run ID of the extraction")
+    lump.add_argument("stream", help="name of the stream, such as BGNF")
+    lump.add_argument(
+        "--lump",
+        action="append",
+        metavar="NAME:LOWER-UPPER",
+        help="a cut, e.g. naphtha:30-120 (NBP in C) or light:c5-c8 (carbon). Repeatable.",
+    )
+    lump.add_argument(
+        "--preset",
+        choices=["refinery", "crude_assay", "light_ends"],
+        help="use a standard cut set (naphtha/kerosene/diesel ranges)",
+    )
+    lump.add_argument(
+        "--selection",
+        choices=["pseudos", "all"],
+        default="pseudos",
+        help="pseudos only, or pseudos plus pure components",
+    )
+    lump.add_argument(
+        "--phase",
+        action="append",
+        choices=["Total Composition", "Vapor Composition", "Liquid Composition"],
+        help="phase to lump; repeatable, defaults to all",
+    )
+    lump.add_argument(
+        "--basis",
+        action="append",
+        choices=["mol%", "wt%", "LV%"],
+        help="basis to lump; repeatable, defaults to all",
+    )
+    lump.add_argument("--database", help="path to the SQLite database")
+    lump.set_defaults(func=cmd_lump)
 
     units_cmd = sub.add_parser("units", help="list unit families and their units")
     units_cmd.add_argument("family", nargs="?", help="show only this family, such as mass_rate")

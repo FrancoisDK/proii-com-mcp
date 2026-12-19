@@ -22,6 +22,7 @@ from .files import inspect_simulation_files, probe_case_readable
 from .jobs import ensure_com_environment, job_manager
 from .logging_setup import configure_logging
 from .lookup import run_lookup
+from .lumping import LumpingError, lump_stream_from_db
 from .manuals import list_manual_sections as get_manual_sections
 from .manuals import (
     read_manual_section,
@@ -80,6 +81,11 @@ def _register(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Start an isolated COM extraction job and return its run ID immediately.
 
+        ``categories`` defaults to every supported category. The ``components``
+        category is always included even when a narrower set is requested,
+        because component metadata (NBP, carbon number, databank) is required
+        for stream lumping and composition analysis.
+
         When ``reuse_existing`` is true and an identical simulation (same SHA-256)
         was already extracted with the requested categories, the existing run is
         returned instead of storing a duplicate copy.
@@ -116,6 +122,54 @@ def _register(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Execute one bounded, read-only SELECT/WITH query against the SQLite database."""
         return query_database(database_path or default_database_path(), sql, limit)
+
+    @mcp.tool()
+    def lump_stream_composition(
+        run_id: str,
+        stream_name: str,
+        lumps: list[dict[str, Any]] | None = None,
+        preset: str | None = None,
+        selection: str = "pseudos",
+        phases: list[str] | None = None,
+        bases: list[str] | None = None,
+        database_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate a stream's composition into named cuts (lumps).
+
+        Provide either ``lumps`` or ``preset`` (or both; the preset is used
+        first and the explicit lumps are appended).
+
+        ``lumps`` is a list of ``{"name": ..., "nbp_c": [lower, upper]}`` for
+        a normal boiling point range in degrees Celsius, or ``{"name": ...,
+        "carbon": [lower, upper]}`` for a carbon-number range. Boundaries are
+        inclusive.
+
+        ``preset`` names a standard cut set: ``"refinery"`` (fuel gas, light
+        and heavy naphtha, kerosene, diesel, vacuum gas oil, residue),
+        ``"crude_assay"`` (light ends, naphtha, kerosene, diesel,
+        atmospheric residue), or ``"light_ends"`` (fuel gas, light and heavy
+        naphtha). Use this when asked for "typical naphtha, kerosene, diesel
+        ranges" — the boundaries are resolved server-side.
+
+        ``selection`` is ``"pseudos"`` (only assay pseudocomponents) or
+        ``"all"`` (pseudos plus pure components). ``phases`` and ``bases``
+        default to all phases (Total/Vapor/Liquid) and all bases
+        (mol%/wt%/LV%). Returns the summed fraction of each lump per phase
+        and basis, plus the components that fell into each lump.
+        """
+        try:
+            return lump_stream_from_db(
+                run_id,
+                stream_name,
+                lumps,
+                preset=preset,
+                selection=selection,
+                phases=tuple(phases) if phases else None,
+                bases=tuple(bases) if bases else None,
+                database_path=database_path or default_database_path(),
+            )
+        except LumpingError as error:
+            return {"error": str(error)}
 
     @mcp.tool()
     def delete_simulation_run(

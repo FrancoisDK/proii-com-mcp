@@ -1,6 +1,12 @@
 import os
 
-from proii_com_mcp.jobs import _cleanup_worker_directory, ensure_com_environment
+import pytest
+
+from proii_com_mcp.jobs import (
+    _cleanup_worker_directory,
+    ensure_com_environment,
+    resolve_categories,
+)
 
 
 class _RetryingDirectory:
@@ -67,3 +73,28 @@ def test_ensure_com_environment_falls_back_to_tempfile(monkeypatch):
     ensure_com_environment()
 
     assert os.environ["TMP"]
+
+
+def test_resolve_categories_defaults_to_everything():
+    selected = resolve_categories(None)
+    assert "components" in selected
+    assert "streams" in selected
+
+
+def test_resolve_categories_always_includes_components():
+    assert resolve_categories(["streams"]) == ["streams", "components"]
+    assert resolve_categories(["columns", "pumps"]) == ["columns", "pumps", "components"]
+
+
+def test_resolve_categories_keeps_explicit_components_once():
+    assert resolve_categories(["components"]) == ["components"]
+
+
+def test_resolve_categories_rejects_unknown():
+    with pytest.raises(ValueError, match="Unsupported extraction categories"):
+        resolve_categories(["streams", "bogus"])
+
+
+def test_resolve_categories_rejects_empty():
+    with pytest.raises(ValueError, match="At least one"):
+        resolve_categories([])

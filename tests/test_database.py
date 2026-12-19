@@ -145,6 +145,123 @@ def test_component_metadata_is_stored_once_per_run(tmp_path):
     assert count == 2
 
 
+def _component_payload():
+    """A componentsDB-style payload with the full metadata."""
+    return {
+        "Component Name": "HYDROGEN",
+        "Databank": "Library",
+        "Phase": "Vap",
+        "Molecular Weight": 2.016,
+        "Specific Gravity": 0.069,
+        "Normal Boiling Point": 20.39,
+        "Critical Temperature": 33.19,
+        "Critical Pressure": 1313.0,
+        "Watson K": 12.5,
+        "Carbon Number": 0.0,
+        "Hydrogen Deficiency": 0.0,
+        "Component Type": 109,
+        "Family Name": "Paraffins",
+        "Library Number": 1010010,
+    }
+
+
+def test_components_category_populates_full_component_columns(tmp_path):
+    database = tmp_path / "runs.sqlite3"
+    initialize_database(database)
+    create_run(database, _run())
+    store_category(database, "run-1", "components", [("HYDROGEN", _component_payload())])
+
+    rows = query_database(
+        database,
+        "SELECT component_name, simsci_name, molecular_weight, carbon_number, "
+        "normal_boiling_point, specific_gravity, critical_temperature, critical_pressure, "
+        "watson_k, hydrogen_deficiency, component_type, family_name, databank, "
+        "library_number, phase FROM components",
+    )["rows"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["component_name"] == "HYDROGEN"
+    assert row["simsci_name"] == "HYDROGEN"
+    assert row["normal_boiling_point"] == 20.39
+    assert row["specific_gravity"] == 0.069
+    assert row["critical_temperature"] == 33.19
+    assert row["critical_pressure"] == 1313.0
+    assert row["watson_k"] == 12.5
+    assert row["hydrogen_deficiency"] == 0.0
+    assert row["component_type"] == 109
+    assert row["family_name"] == "Paraffins"
+    assert row["databank"] == "Library"
+    assert row["library_number"] == 1010010
+    assert row["phase"] == "Vap"
+
+
+def test_v2_database_is_migrated_to_v3_with_component_details(tmp_path):
+    database = tmp_path / "runs.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE schema_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE simulation_runs (
+            run_id TEXT PRIMARY KEY, source_pr1_path TEXT NOT NULL,
+            source_pr2_path TEXT NOT NULL, source_pr3_path TEXT NOT NULL,
+            source_stem TEXT NOT NULL, source_sha256 TEXT NOT NULL,
+            status TEXT NOT NULL, started_at TEXT NOT NULL,
+            completed_at TEXT, error TEXT
+        );
+        CREATE TABLE extracted_objects (
+            run_id TEXT NOT NULL, category TEXT NOT NULL,
+            object_name TEXT NOT NULL, payload_json TEXT NOT NULL,
+            PRIMARY KEY (run_id, category, object_name)
+        );
+        CREATE TABLE extraction_warnings (
+            warning_id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+            category TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE components (
+            run_id TEXT NOT NULL, component_name TEXT NOT NULL,
+            simsci_name TEXT, molecular_weight REAL, carbon_number REAL,
+            PRIMARY KEY (run_id, component_name)
+        );
+        CREATE TABLE stream_compositions (
+            run_id TEXT NOT NULL, stream_name TEXT NOT NULL,
+            phase TEXT NOT NULL, basis TEXT NOT NULL,
+            component_name TEXT NOT NULL, percentage REAL,
+            PRIMARY KEY (run_id, stream_name, phase, basis, component_name)
+        );
+        INSERT INTO schema_info VALUES ('schema_version', '2');
+        INSERT INTO simulation_runs VALUES
+            ('run-1', 'a.pr1', 'a.pr2', 'a.pr3', 'a', 'abc123', 'completed',
+             '2026-01-01T00:00:00+00:00', '2026-01-01T00:01:00+00:00', NULL);
+        INSERT INTO components VALUES
+            ('run-1', 'H2', 'HYDROGEN', 2.016, 0.0);
+        """
+    )
+    connection.execute(
+        "INSERT INTO extracted_objects VALUES ('run-1', 'components', 'HYDROGEN', ?)",
+        (json.dumps(_component_payload()),),
+    )
+    connection.commit()
+    connection.close()
+
+    initialize_database(database)
+
+    version = query_database(
+        database, "SELECT value FROM schema_info WHERE key = 'schema_version'"
+    )["rows"][0]["value"]
+    assert version == "3"
+    row = query_database(
+        database,
+        "SELECT normal_boiling_point, specific_gravity, critical_temperature, "
+        "family_name, databank, library_number FROM components WHERE component_name = 'H2'",
+    )["rows"][0]
+    assert row["normal_boiling_point"] == 20.39
+    assert row["specific_gravity"] == 0.069
+    assert row["critical_temperature"] == 33.19
+    assert row["family_name"] == "Paraffins"
+    assert row["databank"] == "Library"
+    assert row["library_number"] == 1010010
+
+
 def test_find_reusable_run_requires_all_categories(tmp_path):
     database = tmp_path / "runs.sqlite3"
     initialize_database(database)
@@ -250,7 +367,7 @@ def test_v1_database_is_migrated_to_normalized_tables(tmp_path):
     version = query_database(
         database, "SELECT value FROM schema_info WHERE key = 'schema_version'"
     )["rows"][0]["value"]
-    assert version == "2"
+    assert version == "3"
     assert query_database(database, "SELECT COUNT(*) AS n FROM components")["rows"][0]["n"] == 2
     assert (
         query_database(database, "SELECT COUNT(*) AS n FROM stream_compositions")["rows"][0]["n"]

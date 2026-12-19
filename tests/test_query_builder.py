@@ -220,3 +220,30 @@ def test_stream_property_aggregate_targets_json_expression():
     ) in sql
     assert 'GROUP BY "extracted_objects"."object_name"' in sql
     assert params[0] == "streams"
+
+
+def test_component_property_table_reads_top_level_json():
+    """The full componentsDB metadata is exposed as filterable columns."""
+    sql, params = compile_query(
+        {
+            "table": "component_properties",
+            "fields": ["component_name", "molecular_weight", "specific_gravity", "family_name"],
+            "filters": [{"field": "molecular_weight", "operator": "gt", "value": "50"}],
+            "sort": [{"field": "molecular_weight", "direction": "desc"}],
+            "limit": 25,
+        }
+    )
+
+    assert 'FROM "extracted_objects"' in sql
+    assert '"extracted_objects"."category" = ?' in sql
+    assert (
+        "json_extract(\"extracted_objects\".payload_json, '$.Molecular Weight')"
+        " AS \"molecular_weight\""
+    ) in sql
+    assert (
+        "json_extract(\"extracted_objects\".payload_json, '$.Specific Gravity')"
+        " AS \"specific_gravity\""
+    ) in sql
+    assert "json_extract(\"extracted_objects\".payload_json, '$.Family Name')" in sql
+    # base stream filter + user filter + limit
+    assert params == ["components", 50.0, 25]

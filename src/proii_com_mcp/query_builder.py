@@ -172,6 +172,32 @@ FIELD_CATALOG: dict[str, dict[str, Any]] = {
             "carbon_number": {"label": "Carbon No.", "type": "number"},
         },
     },
+    # Full component metadata from the componentsDB extractor. Each component is
+    # stored as one extracted_objects row (category = 'components') whose payload
+    # holds the properties at top level, so json_path points straight at them.
+    "component_properties": {
+        "label": "Component Properties",
+        "description": "Full component metadata, one row per run and component.",
+        "source_table": "extracted_objects",
+        "base_filters": [{"field": "category", "operator": "eq", "value": "components"}],
+        "fields": {
+            "run_id": {"label": "Run ID", "type": "text", "column": "run_id"},
+            "component_name": {"label": "Component", "type": "text", "column": "object_name"},
+            "databank": {"label": "Databank", "type": "text", "json_path": '$.Databank'},
+            "phase": {"label": "Phase", "type": "badge", "json_path": '$.Phase'},
+            "molecular_weight": {"label": "Molecular Weight", "type": "number", "json_path": '$.Molecular Weight'},
+            "specific_gravity": {"label": "Specific Gravity", "type": "number", "json_path": '$.Specific Gravity'},
+            "normal_boiling_point": {"label": "Normal Boiling Point", "type": "number", "json_path": '$.Normal Boiling Point'},
+            "critical_temperature": {"label": "Critical Temperature", "type": "number", "json_path": '$.Critical Temperature'},
+            "critical_pressure": {"label": "Critical Pressure", "type": "number", "json_path": '$.Critical Pressure'},
+            "watson_k": {"label": "Watson K", "type": "number", "json_path": '$.Watson K'},
+            "carbon_number": {"label": "Carbon Number", "type": "number", "json_path": '$.Carbon Number'},
+            "hydrogen_deficiency": {"label": "Hydrogen Deficiency", "type": "number", "json_path": '$.Hydrogen Deficiency'},
+            "component_type": {"label": "Component Type", "type": "number", "json_path": '$.Component Type'},
+            "family_name": {"label": "Family Name", "type": "text", "json_path": '$.Family Name'},
+            "library_number": {"label": "Library Number", "type": "number", "json_path": '$.Library Number'},
+        },
+    },
     "stream_compositions": {
         "label": "Compositions",
         "description": "Stream composition percentages by phase and basis.",

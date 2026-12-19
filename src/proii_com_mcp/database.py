@@ -12,7 +12,7 @@ from typing import Any
 
 from .serialization import json_safe
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 
 RUN_STATUSES = ("running", "completed", "partial", "failed", "cancelled")
 
@@ -60,6 +60,17 @@ CREATE TABLE IF NOT EXISTS components (
     simsci_name TEXT,
     molecular_weight REAL,
     carbon_number REAL,
+    normal_boiling_point REAL,
+    specific_gravity REAL,
+    critical_temperature REAL,
+    critical_pressure REAL,
+    watson_k REAL,
+    hydrogen_deficiency REAL,
+    component_type REAL,
+    family_name TEXT,
+    databank TEXT,
+    library_number REAL,
+    phase TEXT,
     PRIMARY KEY (run_id, component_name)
 );
 CREATE TABLE IF NOT EXISTS stream_compositions (
@@ -138,8 +149,11 @@ def _migrate_v1_to_v2(connection: sqlite3.Connection) -> None:
         connection.executemany(
             """
             INSERT OR REPLACE INTO components(
-                run_id, component_name, simsci_name, molecular_weight, carbon_number
-            ) VALUES (?, ?, ?, ?, ?)
+                    run_id, component_name, simsci_name, molecular_weight, carbon_number,
+                    normal_boiling_point, specific_gravity, critical_temperature,
+                    critical_pressure, watson_k, hydrogen_deficiency, component_type,
+                    family_name, databank, library_number, phase
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             list(component_rows.values()),
         )
@@ -159,6 +173,78 @@ def _migrate_v1_to_v2(connection: sqlite3.Connection) -> None:
         )
 
 
+_COMPONENT_V3_COLUMNS = (
+    "normal_boiling_point REAL",
+    "specific_gravity REAL",
+    "critical_temperature REAL",
+    "critical_pressure REAL",
+    "watson_k REAL",
+    "hydrogen_deficiency REAL",
+    "component_type REAL",
+    "family_name TEXT",
+    "databank TEXT",
+    "library_number REAL",
+    "phase TEXT",
+)
+
+
+def _migrate_v2_to_v3(connection: sqlite3.Connection) -> None:
+    """Backfill the full component columns from existing components payloads.
+
+    Schema v3 widened the components table with the properties the
+    componentsDB extractor reports (NBP, specific gravity, critical
+    properties, and so on). Rows created before v3 only carry the values the
+    stream-composition payloads provided (MW, carbon number); the rest are
+    filled from the components category payloads when those exist.
+    """
+    existing = {
+        row[1]
+        for row in connection.execute("PRAGMA table_info(components)").fetchall()
+    }
+    for definition in _COMPONENT_V3_COLUMNS:
+        column = definition.split()[0]
+        if column not in existing:
+            connection.execute(f"ALTER TABLE components ADD COLUMN {definition}")
+    rows = connection.execute(
+        "SELECT run_id, object_name, payload_json FROM extracted_objects "
+        "WHERE category = 'components'"
+    ).fetchall()
+    updates: list[tuple[Any, ...]] = []
+    for run_id, object_name, payload_json in rows:
+        try:
+            payload = json.loads(payload_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        row = _component_row_from_payload(run_id, object_name, payload)
+        name = row[1]
+        # (all 14 property columns, run_id, name, name)
+        updates.append((*row[2:], run_id, name, name))
+    if updates:
+        connection.executemany(
+            """
+            UPDATE components SET
+                simsci_name = COALESCE(simsci_name, ?),
+                molecular_weight = COALESCE(molecular_weight, ?),
+                carbon_number = COALESCE(carbon_number, ?),
+                normal_boiling_point = COALESCE(normal_boiling_point, ?),
+                specific_gravity = COALESCE(specific_gravity, ?),
+                critical_temperature = COALESCE(critical_temperature, ?),
+                critical_pressure = COALESCE(critical_pressure, ?),
+                watson_k = COALESCE(watson_k, ?),
+                hydrogen_deficiency = COALESCE(hydrogen_deficiency, ?),
+                component_type = COALESCE(component_type, ?),
+                family_name = COALESCE(family_name, ?),
+                databank = COALESCE(databank, ?),
+                library_number = COALESCE(library_number, ?),
+                phase = COALESCE(phase, ?)
+                    WHERE run_id = ? AND (component_name = ? OR simsci_name = ?)
+            """,
+            updates,
+        )
+
+
 def initialize_database(path: str | Path) -> None:
     with _database(path) as connection:
         connection.executescript(_SCHEMA)
@@ -173,6 +259,8 @@ def initialize_database(path: str | Path) -> None:
             )
         if previous == "1":
             _migrate_v1_to_v2(connection)
+        if previous in ("1", "2"):
+            _migrate_v2_to_v3(connection)
         connection.execute(
             "INSERT OR REPLACE INTO schema_info(key, value) VALUES('schema_version', ?)",
             (SCHEMA_VERSION,),
@@ -202,6 +290,46 @@ def create_run(path: str | Path, run: dict[str, Any]) -> None:
 
 
 _COMPOSITION_PHASES = ("Total Composition", "Vapor Composition", "Liquid Composition")
+
+# Keys in a componentsDB payload mapped to the components table columns, in
+# table column order (after run_id, component_name, simsci_name). The
+# payload's ``Component Name`` is the SimSciLib-resolved name (e.g.
+# HYDROGEN), which the stream-composition path stores as ``simsci_name``;
+# the PII id (e.g. H2) is not present in the components payload, so the row
+# is keyed by the resolved name and matched back via ``simsci_name``.
+_COMPONENT_PAYLOAD_COLUMNS = (
+    ("Molecular Weight", "molecular_weight"),
+    ("Carbon Number", "carbon_number"),
+    ("Normal Boiling Point", "normal_boiling_point"),
+    ("Specific Gravity", "specific_gravity"),
+    ("Critical Temperature", "critical_temperature"),
+    ("Critical Pressure", "critical_pressure"),
+    ("Watson K", "watson_k"),
+    ("Hydrogen Deficiency", "hydrogen_deficiency"),
+    ("Component Type", "component_type"),
+    ("Family Name", "family_name"),
+    ("Databank", "databank"),
+    ("Library Number", "library_number"),
+    ("Phase", "phase"),
+)
+
+
+def _component_row_from_payload(
+    run_id: str, object_name: str, payload: dict[str, Any]
+) -> tuple[Any, ...]:
+    """Build a components-table row from a componentsDB extractor payload.
+
+    The payload keys are the display names from the Python example
+    (componentsDB.py); the table stores them under snake_case columns. The
+    row is keyed by the payload's own ``Component Name`` (the SimSciLib
+    name), which is also stored as ``simsci_name`` so it can be matched back
+    to stream-composition rows keyed by the PII id.
+    """
+    name = payload.get("Component Name") or object_name
+    values = [run_id, str(name), str(name)]
+    for payload_key, _column_name in _COMPONENT_PAYLOAD_COLUMNS:
+        values.append(payload.get(payload_key))
+    return tuple(values)
 
 
 def _column(values: Any, index: int) -> Any:
@@ -250,6 +378,17 @@ def _split_composition(
                         _column(simsci_names, index),
                         _column(weights, index),
                         _column(carbons, index),
+                                    None,  # normal_boiling_point
+                                    None,  # specific_gravity
+                                    None,  # critical_temperature
+                                    None,  # critical_pressure
+                                    None,  # watson_k
+                                    None,  # hydrogen_deficiency
+                                    None,  # component_type
+                                    None,  # family_name
+                                    None,  # databank
+                                    None,  # library_number
+                                    None,  # phase
                     )
                 percentage = _column(percentages, index)
                 # A zero or missing percentage means the component is absent
@@ -291,6 +430,14 @@ def store_category(
                 component_rows.setdefault(row[1], row)
             percentage_rows.extend(percentages)
             payload = {key: value for key, value in payload.items() if key != "composition"}
+        elif category == "components" and isinstance(payload, dict):
+            # The componentsDB extractor returns the full component metadata.
+            # Normalize it into the components table so NBP and the other
+            # properties are always queryable, not only when the payload is
+            # read back out of extracted_objects.
+            component_rows.setdefault(
+                object_name, _component_row_from_payload(run_id, object_name, payload)
+            )
         rows.append(
             (
                 run_id,
@@ -322,12 +469,60 @@ def store_category(
         if component_rows:
             connection.executemany(
                 """
-                INSERT OR REPLACE INTO components(
-                    run_id, component_name, simsci_name, molecular_weight, carbon_number
-                ) VALUES (?, ?, ?, ?, ?)
+                INSERT INTO components(
+                    run_id, component_name, simsci_name, molecular_weight, carbon_number,
+                    normal_boiling_point, specific_gravity, critical_temperature,
+                    critical_pressure, watson_k, hydrogen_deficiency, component_type,
+                    family_name, databank, library_number, phase
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id, component_name) DO UPDATE SET
+                    simsci_name = COALESCE(components.simsci_name, excluded.simsci_name),
+                    molecular_weight = COALESCE(components.molecular_weight, excluded.molecular_weight),
+                    carbon_number = COALESCE(components.carbon_number, excluded.carbon_number),
+                    normal_boiling_point = COALESCE(components.normal_boiling_point, excluded.normal_boiling_point),
+                    specific_gravity = COALESCE(components.specific_gravity, excluded.specific_gravity),
+                    critical_temperature = COALESCE(components.critical_temperature, excluded.critical_temperature),
+                    critical_pressure = COALESCE(components.critical_pressure, excluded.critical_pressure),
+                    watson_k = COALESCE(components.watson_k, excluded.watson_k),
+                    hydrogen_deficiency = COALESCE(components.hydrogen_deficiency, excluded.hydrogen_deficiency),
+                    component_type = COALESCE(components.component_type, excluded.component_type),
+                    family_name = COALESCE(components.family_name, excluded.family_name),
+                    databank = COALESCE(components.databank, excluded.databank),
+                    library_number = COALESCE(components.library_number, excluded.library_number),
+                    phase = COALESCE(components.phase, excluded.phase)
                 """,
                 list(component_rows.values()),
             )
+            # The components category keys rows by the SimSciLib name (e.g.
+            # HYDROGEN) while stream compositions key them by the PII id (e.g.
+            # H2). When both categories are extracted, merge the full metadata
+            # into the PII-keyed rows via the simsci_name bridge.
+            simsci_updates = [
+                (*row[3:], run_id, row[2])
+                for row in component_rows.values()
+                if row[2] is not None
+            ]
+            if simsci_updates:
+                connection.executemany(
+                    """
+                    UPDATE components SET
+                        molecular_weight = COALESCE(molecular_weight, ?),
+                        carbon_number = COALESCE(carbon_number, ?),
+                        normal_boiling_point = COALESCE(normal_boiling_point, ?),
+                        specific_gravity = COALESCE(specific_gravity, ?),
+                        critical_temperature = COALESCE(critical_temperature, ?),
+                        critical_pressure = COALESCE(critical_pressure, ?),
+                        watson_k = COALESCE(watson_k, ?),
+                        hydrogen_deficiency = COALESCE(hydrogen_deficiency, ?),
+                        component_type = COALESCE(component_type, ?),
+                        family_name = COALESCE(family_name, ?),
+                        databank = COALESCE(databank, ?),
+                        library_number = COALESCE(library_number, ?),
+                        phase = COALESCE(phase, ?)
+                    WHERE run_id = ? AND simsci_name = ?
+                    """,
+                    simsci_updates,
+                )
         if percentage_rows:
             connection.executemany(
                 """
@@ -572,6 +767,9 @@ def schema_description() -> dict[str, Any]:
             "extraction_warnings": ["warning_id", "run_id", "category", "message", "created_at"],
             "components": [
                 "run_id", "component_name", "simsci_name", "molecular_weight", "carbon_number",
+                            "normal_boiling_point", "specific_gravity", "critical_temperature",
+                            "critical_pressure", "watson_k", "hydrogen_deficiency", "component_type",
+                            "family_name", "databank", "library_number", "phase",
             ],
             "stream_compositions": [
                 "run_id", "stream_name", "phase", "basis", "component_name", "percentage",

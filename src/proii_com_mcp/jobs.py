@@ -30,6 +30,25 @@ from .files import (
 from .legacy_extractors import SUPPORTED_CATEGORIES, ensure_examples_path, extract_category
 
 
+def resolve_categories(categories: list[str] | None) -> list[str]:
+    """Return the categories to extract for a request.
+
+    ``None`` means every supported category. The ``components`` category is
+    always included: component metadata (NBP, carbon number, databank) is a
+    dependency of stream lumping and composition analysis, so a narrower
+    request still gets it.
+    """
+    selected = list(SUPPORTED_CATEGORIES) if categories is None else list(categories)
+    unknown = sorted(set(selected) - set(SUPPORTED_CATEGORIES))
+    if unknown:
+        raise ValueError(f"Unsupported extraction categories: {', '.join(unknown)}")
+    if not selected:
+        raise ValueError("At least one extraction category must be selected.")
+    if "components" not in selected:
+        selected.append("components")
+    return selected
+
+
 def ensure_com_environment() -> None:
     """Restore environment variables the PRO/II COM server requires.
 
@@ -159,12 +178,7 @@ class ExtractionJobManager:
         reuse_existing: bool = True,
     ) -> dict[str, Any]:
         run_info = require_complete_triplet(pr1_path)
-        selected = list(SUPPORTED_CATEGORIES) if categories is None else list(categories)
-        unknown = sorted(set(selected) - set(SUPPORTED_CATEGORIES))
-        if unknown:
-            raise ValueError(f"Unsupported extraction categories: {', '.join(unknown)}")
-        if not selected:
-            raise ValueError("At least one extraction category must be selected.")
+        selected = resolve_categories(categories)
 
         if reuse_existing:
             existing = find_reusable_run(
